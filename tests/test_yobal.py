@@ -176,8 +176,20 @@ try:
         row=order(tok,o1["order_number"])
         chk("courier assigned: the shop sees who is coming", st==200 and row["yobal_courier_name"]=="Lamin S." and row["yobal_courier_phone"]=="+2207712345", b)
         chk("the same event twice is applied once", hook({"id":"e1","type":"delivery.courier_assigned","delivery":d("courier_assigned")})[1].get("outcome")=="duplicate")
+        # The customer has a (test) WhatsApp chat with the shop, and website orders are notified too.
+        api("/api/admin/whatsapp/settings",{"notify_scope":"all"},tok)
+        WA="2207012345"
+        api("/api/admin/whatsapp/simulate",{"phone":WA,"text":"hi"},tok)
         hook({"id":"e2","type":"delivery.picked_up","delivery":d("picked_up")})
         chk("picked up: the order is Out for delivery", order(tok,o1["order_number"])["status"]=="out_for_delivery")
+        time.sleep(.5)
+        msgs=api(f"/api/admin/whatsapp/messages?phone={WA}",t=tok)["messages"]
+        otw=[m for m in msgs if m.get("direction")=="out" and "on the way" in (m.get("body") or "")]
+        body=otw[-1]["body"] if otw else ""
+        chk("the On the way WhatsApp gives the customer the delivery code and the live link", "4821" in body and "http://yobal.example/t/d_1" in body, body[:240].replace("\n"," | ") if body else [(m.get("direction"),m.get("status"),(m.get("body") or "")[:60]) for m in msgs][-6:])
+        rep=api("/api/admin/whatsapp/simulate",{"phone":WA,"text":o1["order_number"]},tok)["messages"]
+        trk=" ".join(m.get("body") or "" for m in rep if m.get("direction")=="out")
+        chk("asking the WhatsApp assistant to track the order shows the code and the live link", "4821" in trk and "yobal.example/t/d_1" in trk, trk[-240:].replace("\n"," | "))
         pg.evaluate("closeAll()"); pg.goto(BASE+"/#track="+o1["order_number"]); pg.wait_for_timeout(600)
         pg.fill("#tkPhone","7012345"); pg.click("#tkGo"); pg.wait_for_timeout(900)
         txt=pg.inner_text("#tkResult")
@@ -195,6 +207,11 @@ try:
         apg.reload(wait_until="networkidle"); apg.wait_for_timeout(1500)
         apg.evaluate("document.querySelector('.navbtn[data-view=orders]').click()"); apg.wait_for_timeout(800)
         box=apg.inner_text("#ordList")
+        chk("a delivered order no longer offers to send the code", apg.locator("[data-yb-share]").count()==0)
+        share=apg.evaluate("""yobalShareLink({id:9,status:'out_for_delivery',yobal_status:'picked_up',yobal_code:'4821',customer_phone:'7012345',
+            customer_name:'Awa Njie',order_number:'JT-2026-0009',yobal_tracking_url:'http://yobal.example/t/d_1'})""")
+        chk("staff can send the code and live link to the customer on WhatsApp in one tap",
+            "https://wa.me/2207012345?text=" in share and "4821" in share and "yobal.example%2Ft%2Fd_1" in share, share[:200])
         chk("the admin order shows Yobal's panel, code and fare", "Yobal Express" in box and "4821" in box and "D65" in box, box[:160].replace("\n"," | "))
         apg.evaluate("document.querySelector('.navbtn[data-view=settings]').click()"); apg.wait_for_timeout(900)
         apg.evaluate("setTab('delivery')"); apg.wait_for_timeout(300)   # Yobal lives on the Delivery tab

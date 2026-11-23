@@ -590,7 +590,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
                 <select id="waNotifyScope"><option value="whatsapp">Orders placed through the bot (WhatsApp &amp; Messenger)</option><option value="all">All online orders (website too)</option></select></div>
               <div class="field"><label>Send a message when the order is…</label><div id="waNotifyEvents" class="wa-evs"></div></div>
               <details class="wa-steps"><summary>Edit the messages</summary>
-                <p class="wa-help" style="margin:8px 0">You can use <code>{name}</code> <code>{order}</code> <code>{total}</code> <code>{courier}</code> <code>{track}</code> <code>{shop}</code>. Leave a box empty to use the standard message shown in grey.</p>
+                <p class="wa-help" style="margin:8px 0">You can use <code>{name}</code> <code>{order}</code> <code>{total}</code> <code>{courier}</code> <code>{track}</code> <code>{shop}</code>, and for Yobal Express orders <code>{code}</code> (the delivery code) and <code>{live}</code> (the live courier link) — the Out for delivery message adds both by itself if you don't place them. Leave a box empty to use the standard message shown in grey.</p>
                 <div id="waNotifyMsgs"></div>
               </details>
               <details class="wa-steps" style="margin-top:10px"><summary>After 24 hours: approved template (optional)</summary>
@@ -3486,6 +3486,21 @@ $('#oeSave').onclick=async()=>{
    practice buttons play Yobal's steps so the whole flow can be watched without a courier. */
 const YOBAL_LABEL={searching:'Finding a courier',courier_assigned:'Courier on the way to the shop',picked_up:'Courier has the parcel',
   delivered:'Delivered by Yobal',failed:'Yobal could not deliver',cancelled:'Cancelled with Yobal',booking_failed:'Not booked'};
+/* The customer gives the delivery code to the courier at the door, so staff share it like the
+   tracking link: one tap opens WhatsApp to the customer with the code and live link filled in. */
+function yobalShareLink(o){
+  const open=!['delivered','cancelled','returned','refunded'].includes(o.status)&&!['failed','cancelled','booking_failed','delivered'].includes(o.yobal_status||'');
+  if(!o.yobal_code||!open)return '';
+  let d=String(o.customer_phone||'').replace(/[^0-9]/g,'').replace(/^00/,'');
+  if(d.length===7)d='220'+d;
+  const first=String(o.customer_name||'').trim().split(/\s+/)[0]||'there';
+  const store=SETTINGS.store_name||'Jeddah Trading';
+  const text=`Hi ${first}, your ${store} order ${o.order_number} is coming with Yobal Express.\n\n`
+    +`🔐 Your delivery code: ${o.yobal_code}\nGive it to the courier only when the parcel is in your hands.`
+    +(o.yobal_tracking_url?`\n📍 Follow your courier live: ${o.yobal_tracking_url}`:'');
+  const href=(d.length>=10&&d.length<=15?'https://wa.me/'+d:'https://wa.me/')+'?text='+encodeURIComponent(text);
+  return `<div class="yb-acts"><a class="btn btn-outline btn-sm" data-yb-share="${o.id}" href="${href}" target="_blank" rel="noopener">💬 Send code &amp; tracking to customer</a></div>`;
+}
 function yobalOrderBlock(o,editable){
   if(o.market==='uk'||o.delivery_method!=='home'||o.channel==='onsite')return '';
   if(o.delivery_provider!=='yobal'){
@@ -3518,6 +3533,7 @@ function yobalOrderBlock(o,editable){
       ${o.delivery_loc_src==='zone'?`<span><small>Priced from the zone centre — the customer didn't share their location</small></span>`:''}
       ${o.yobal_tracking_url?`<a href="${esc(o.yobal_tracking_url)}" target="_blank" rel="noopener">Live tracking ↗</a>`:''}
     </div>
+    ${yobalShareLink(o)}
     ${o.yobal_error?`<div class="yb-err">${esc(o.yobal_error)}</div>`:''}
     ${acts?`<div class="yb-acts">${acts}</div>`:''}
   </div>`;
