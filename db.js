@@ -631,8 +631,82 @@ if (!columnExists('delivery_zones', 'point_src')) db.exec("ALTER TABLE delivery_
 // Where the customer said they are (their phone's location), when they shared it.
 if (!columnExists('orders', 'delivery_lat'))        db.exec('ALTER TABLE orders ADD COLUMN delivery_lat REAL');
 if (!columnExists('orders', 'delivery_lng'))        db.exec('ALTER TABLE orders ADD COLUMN delivery_lng REAL');
-// 'gps' = the customer's own location; 'zone' = only their zone's centre (approximate)
+// 'gps' = the customer's own location; 'code' = their digital address; 'zone' = only their zone's centre (approximate)
 if (!columnExists('orders', 'delivery_loc_src'))    db.exec("ALTER TABLE orders ADD COLUMN delivery_loc_src TEXT DEFAULT ''");
+/* Resellers (dropshipping): another shop lists our products on its own site and sends each
+   order to us by API; we pack and deliver to its customer. The reseller collects from its
+   customer and owes us its reseller price plus the delivery fee for every order; it pays us
+   from time to time. Only a hash of its API key is kept. The webhook secret signs the order
+   updates we send to its site, so it is kept as is. */
+db.exec(`CREATE TABLE IF NOT EXISTS resellers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  phone TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  discount_pct REAL NOT NULL DEFAULT 20,
+  api_key_hash TEXT DEFAULT '',
+  api_key_prefix TEXT DEFAULT '',
+  webhook_url TEXT DEFAULT '',
+  webhook_secret TEXT DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  notes TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS reseller_payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reseller_id INTEGER NOT NULL,
+  amount REAL NOT NULL,
+  method TEXT DEFAULT 'cash',
+  reference TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  paid_at TEXT NOT NULL,
+  by_user TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
+if (!columnExists('orders', 'reseller_id'))  db.exec('ALTER TABLE orders ADD COLUMN reseller_id INTEGER');
+if (!columnExists('orders', 'reseller_ref')) db.exec("ALTER TABLE orders ADD COLUMN reseller_ref TEXT DEFAULT ''");
+// One order per reseller reference — sending the same order twice returns the first.
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_reseller_ref ON orders(reseller_id, reseller_ref) WHERE reseller_id IS NOT NULL');
+
+/* Loans can be changed after they are recorded: more lent or some taken back, several loans to
+   one person merged into one, a mistaken record deleted. A merged or deleted loan keeps its row
+   (status 'merged' / 'deleted', hidden from the list and totals) and every change is kept here. */
+db.exec(`CREATE TABLE IF NOT EXISTS loan_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  loan_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,                 -- add | reduce | edit | merge_in | merged | delete
+  amount_change REAL NOT NULL DEFAULT 0,
+  qty_change INTEGER NOT NULL DEFAULT 0,
+  other_loan_id INTEGER,
+  note TEXT DEFAULT '',
+  by_user TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
+/* Editing an order after it was placed (customer adds or drops something).
+   amount_paid: what the customer has actually paid so far. 0 on older rows — for those a 'paid'
+   order counts as paid in full (its total), so nothing changes for them.
+   payment_status 'partial' = paid something, but the edited order now costs more.
+   yobal_ref_seq: Yobal keeps one delivery per reference, so a re-booking after an edit goes out
+   as JT-2026-0042-1, -2 … */
+if (!columnExists('orders', 'amount_paid'))   db.exec('ALTER TABLE orders ADD COLUMN amount_paid REAL NOT NULL DEFAULT 0');
+if (!columnExists('orders', 'edit_count'))    db.exec('ALTER TABLE orders ADD COLUMN edit_count INTEGER NOT NULL DEFAULT 0');
+if (!columnExists('orders', 'edited_at'))     db.exec("ALTER TABLE orders ADD COLUMN edited_at TEXT DEFAULT ''");
+if (!columnExists('orders', 'yobal_ref_seq')) db.exec('ALTER TABLE orders ADD COLUMN yobal_ref_seq INTEGER NOT NULL DEFAULT 0');
+// Every change to an order's items: who, when, what it was and what it became.
+db.exec(`CREATE TABLE IF NOT EXISTS order_edits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL,
+  order_number TEXT DEFAULT '',
+  by_user TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  before_json TEXT DEFAULT '[]',
+  after_json TEXT DEFAULT '[]',
+  old_total REAL NOT NULL DEFAULT 0,
+  new_total REAL NOT NULL DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
+// The customer's digital address — a full Google Plus Code, e.g. 7C55C8VC+RC ('' = none given).
+if (!columnExists('orders', 'delivery_plus_code'))  db.exec("ALTER TABLE orders ADD COLUMN delivery_plus_code TEXT DEFAULT ''");
 // Who carries this order: '' or 'own' = the shop's couriers, 'yobal' = Yobal Express.
 if (!columnExists('orders', 'delivery_provider'))   db.exec("ALTER TABLE orders ADD COLUMN delivery_provider TEXT DEFAULT ''");
 if (!columnExists('orders', 'yobal_quote_id'))      db.exec("ALTER TABLE orders ADD COLUMN yobal_quote_id TEXT DEFAULT ''");
@@ -1116,6 +1190,7 @@ function deleteCustomerData(customerId) {
     tally.orders = orders.length;
     const scrub = db.prepare(`UPDATE orders SET customer_name='Deleted customer', customer_phone='',
       customer_email='', delivery_address='', delivery_area='', postcode='', notes='',
+      delivery_plus_code='', delivery_lat=NULL, delivery_lng=NULL,
       payment_proof='', customer_id=NULL WHERE id=?`);
     for (const o of orders) scrub.run(o.id);
 
@@ -1181,16 +1256,22 @@ function recordInvestorSalesForOrder(orderId, orderNumber, items, byRef = '') {
     }
   }
 }
-// Order cancelled / returned / refunded → reverse the profit rows exactly once.
+/* Order cancelled / returned / refunded, or its items edited → take back the profit it still
+   holds. It reverses what is left standing (each stake, at each price), so calling it twice
+   reverses nothing the second time, and an order that was edited and later cancelled is
+   reversed exactly once in total. */
 function reverseInvestorSalesForOrder(orderId) {
-  const already = db.prepare('SELECT COUNT(*) c FROM investor_sales WHERE order_id=? AND qty<0').get(orderId).c;
-  if (already) return;
-  const rows = db.prepare('SELECT * FROM investor_sales WHERE order_id=? AND qty>0').all(orderId);
+  const rows = db.prepare(`SELECT investment_id, investor_id, order_number, product_id, variant_id, unit_price,
+      SUM(qty) qty, SUM(revenue) revenue, SUM(cost) cost, SUM(gross_profit) gross_profit,
+      SUM(investor_profit) investor_profit, SUM(business_profit) business_profit
+    FROM investor_sales WHERE order_id=?
+    GROUP BY investment_id, investor_id, product_id, COALESCE(variant_id,0), unit_price
+    HAVING SUM(qty) > 0`).all(orderId);
   for (const s of rows) {
     db.prepare(`INSERT INTO investor_sales(investment_id,investor_id,order_id,order_number,product_id,variant_id,qty,unit_price,revenue,cost,gross_profit,investor_profit,business_profit)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .run(s.investment_id, s.investor_id, s.order_id, s.order_number, s.product_id, s.variant_id || null, -s.qty, s.unit_price,
-           -s.revenue, -s.cost, -s.gross_profit, -s.investor_profit, -s.business_profit);
+      .run(s.investment_id, s.investor_id, orderId, s.order_number, s.product_id, s.variant_id || null, -s.qty, s.unit_price,
+           -r2(s.revenue), -r2(s.cost), -r2(s.gross_profit), -r2(s.investor_profit), -r2(s.business_profit));
     db.prepare("UPDATE investments SET status='active' WHERE id=? AND status='completed'").run(s.investment_id);
   }
 }
@@ -1468,7 +1549,8 @@ const queries = {
         FROM investor_deposits d WHERE d.investor_id=?
     ) ORDER BY at DESC LIMIT ?`).all(investorId, investorId, investorId, investorId, limit),
   // Loans (credit given to customers/friends, and credit the store takes from suppliers/lenders)
-  allLoans: () => db.prepare('SELECT * FROM loans ORDER BY (status=\'active\') DESC, date_due ASC, id DESC').all()
+  // Merged and deleted loans stay in the database for the record but are not listed.
+  allLoans: () => db.prepare('SELECT * FROM loans WHERE status NOT IN (\'merged\',\'deleted\') ORDER BY (status=\'active\') DESC, date_due ASC, id DESC').all()
     .map(l => ({ ...l, overdue: l.status === 'active' && l.date_due && l.date_due < new Date().toISOString().slice(0, 10) })),
   loanById: (id) => db.prepare('SELECT * FROM loans WHERE id=?').get(id),
   loansDue: (days = 3) => db.prepare(`SELECT * FROM loans WHERE status='active' AND date_due IS NOT NULL AND date_due!=''

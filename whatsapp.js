@@ -431,6 +431,9 @@ module.exports = function createWhatsApp(deps) {
     const lines = ['📦 *' + o.order_number + '*', 'Status: ' + (STATUS[o.status] || o.status), 'Total: ' + money(o.total),
       'Payment: ' + (o.payment_status === 'paid' ? '✅ paid' : 'awaiting payment'), 'Placed: ' + String(o.created_at || '').slice(0, 16)];
     if (o.courier_name && !['delivered', 'cancelled'].includes(o.status)) lines.push('Courier: ' + o.courier_name);
+    else if (o.yobal_courier_name && yobalActive(o)) lines.push('Courier: ' + o.yobal_courier_name + ' (Yobal Express)');
+    const yb = yobalShare(o);
+    if (yb) lines.push('', yb);
     return [B(lines.join('\n'), [['m:human', '🙋 Ask about it'], ['m:shop', '🛍️ Shop'], ['m:menu', 'Main menu']])];
   }
 
@@ -922,7 +925,21 @@ module.exports = function createWhatsApp(deps) {
     return String(tpl)
       .replace(/\{name\}/g, first).replace(/\{order\}/g, o.order_number).replace(/\{total\}/g, money(o.total))
       .replace(/\{courier\}/g, o.courier_name ? ' with ' + o.courier_name : '').replace(/\{shop\}/g, storeName())
-      .replace(/\{address\}/g, getSetting('contact_address_en') || '').replace(/\{track\}/g, track);
+      .replace(/\{address\}/g, getSetting('contact_address_en') || '').replace(/\{track\}/g, track)
+      .replace(/\{code\}/g, yobalActive(o) ? o.yobal_code : '').replace(/\{live\}/g, yobalActive(o) ? o.yobal_tracking_url || '' : '');
+  }
+  /* Yobal Express gives the shop a 4-digit delivery code and a live tracking link for each order.
+     The customer gives the code to the courier at the door, so both are shared with the customer
+     the same way: in the "on the way" message and when they ask to track the order. */
+  function yobalActive(o) {
+    return o.delivery_provider === 'yobal' && !!o.yobal_delivery_id && !!o.yobal_code
+      && !['failed', 'cancelled', 'booking_failed', 'delivered'].includes(o.yobal_status)
+      && !['delivered', 'cancelled', 'returned', 'refunded'].includes(o.status);
+  }
+  function yobalShare(o) {
+    if (!yobalActive(o)) return '';
+    return '🔐 Your delivery code: *' + o.yobal_code + '*\nGive it to the Yobal Express courier only when the parcel is in your hands.'
+      + (o.yobal_tracking_url ? '\n📍 Follow your courier live: ' + o.yobal_tracking_url : '');
   }
   async function notifyOrder(orderId, event, base) {
     try {
@@ -946,7 +963,11 @@ module.exports = function createWhatsApp(deps) {
       const simulated = !!(sess && sess.simulated);
       if (!simulated && !(isFb(phone) ? msgLive() : live())) return { sent: false, reason: (isFb(phone) ? 'Messenger' : 'WhatsApp') + ' is not connected yet' };
       base = base || siteUrl();
-      const text = fill(kind === 'ready' ? (getSetting('wa_msg_ready') || NOTIFY_DEFAULTS.ready) : notifyText(kind), o, base);
+      const raw = kind === 'ready' ? (getSetting('wa_msg_ready') || NOTIFY_DEFAULTS.ready) : notifyText(kind);
+      let text = fill(raw, o, base);
+      // Yobal deliveries: the customer needs the code at the door, so "on the way" carries it
+      // (unless the shop's own wording already places {code} itself).
+      if (kind === 'out_for_delivery' && !/\{code\}/.test(raw) && yobalShare(o)) text += '\n\n' + yobalShare(o);
       const inWindow = sess && sess.last_in_at && (Date.now() - Date.parse(String(sess.last_in_at).replace(' ', 'T') + 'Z')) < 23.5 * 3600 * 1000;
       let msg;
       if (simulated || inWindow) {
