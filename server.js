@@ -704,6 +704,79 @@ async function createResellerOrder(rs, b) {
   logAct(null, 'reseller_order', `${rs.name} ${ref} → ${orderNumber} (D${total})`);
   return { status: 201, body: { ok: true, order: resellerOrderView(db.prepare('SELECT * FROM orders WHERE id=?').get(id)) } };
 }
+/* The partner stock link — POST /api/partner/stock, the shape Sandikart's developer asked for.
+   Sandikart books its own Yobal courier to collect from our shop and sends no customer details,
+   only { ref, reason: 'sale'|'cancel', items:[{id, variant_id, qty}] }. A 'sale' is still a real
+   order — on the reseller's bill at its price, investors paid, on staff's packing list — just
+   one we neither deliver nor charge delivery for. A 'cancel' calls that order off, which puts
+   the stock back. All checks happen before anything is written, inside one transaction, and
+   the same ref + reason twice changes nothing the second time. */
+function partnerStockLevels(items) {
+  return items.map(it => {
+    const row = it.variantId ? db.prepare('SELECT stock s FROM product_variants WHERE id=?').get(it.variantId)
+                             : db.prepare('SELECT stock s FROM products WHERE id=?').get(it.id);
+    return { id: it.id, variant_id: it.variantId || 0, stock: Math.max(0, Number(row && row.s) || 0) };
+  });
+}
+function partnerStock(rs, b, actor) {
+  const ref = String(b.ref || '').trim().slice(0, 80);
+  const reason = String(b.reason || '').trim();
+  if (!ref) return { status: 400, body: { ok: false, error: 'ref is required — your order number' } };
+  if (!['sale', 'cancel'].includes(reason)) return { status: 400, body: { ok: false, error: 'reason must be "sale" or "cancel"' } };
+  const o = db.prepare('SELECT * FROM orders WHERE reseller_id=? AND reseller_ref=?').get(rs.id, ref);
+  const lines = items => partnerStockLevels(items);
+  const orderItems = row => { try { return JSON.parse(row.items_json || '[]'); } catch { return []; } };
+
+  if (reason === 'cancel') {
+    if (!o) return { status: 404, body: { ok: false, error: `No sale with ref ${ref}` } };
+    if (['cancelled', 'returned', 'refunded'].includes(o.status)) return { status: 200, body: { ok: true, duplicate: true, items: lines(orderItems(o)) } };
+    if (!['new', 'confirmed', 'paid', 'packed'].includes(o.status))
+      return { status: 409, body: { ok: false, error: 'This order has already left the shop — bring the goods back and we will mark it returned' } };
+    return { cancel: o };   // the caller runs the status change (it is async)
+  }
+
+  if (o) return { status: 200, body: { ok: true, duplicate: true, items: lines(orderItems(o)) } };
+  const raw = Array.isArray(b.items) ? b.items : [];
+  if (!raw.length) return { status: 400, body: { ok: false, error: 'items is empty' } };
+  // Every line must be a real product (and size) with a whole, positive quantity — or nothing happens.
+  const want = [];
+  for (const i of raw) {
+    const qty = Number(i && i.qty);
+    if (!Number.isInteger(qty) || qty < 1 || qty > 999) return { status: 400, body: { ok: false, error: `Bad qty for product ${i && i.id}` } };
+    const one = resellerItems([{ id: i.id, variant_id: Number(i.variant_id) || 0, qty }], rs).items[0];
+    if (!one) return { status: 400, body: { ok: false, error: `Unknown product ${i && i.id}` + (Number(i && i.variant_id) ? ` size ${i.variant_id}` : '') + ' (a product with sizes needs its variant_id)' } };
+    want.push(one);
+  }
+  // The same product twice in one request counts once against its stock.
+  const need = {};
+  for (const it of want) { const k = it.id + ':' + (it.variantId || 0); need[k] = (need[k] || 0) + it.qty; }
+  for (const it of want) {
+    const left = partnerStockLevels([it])[0].stock;
+    if (left < need[it.id + ':' + (it.variantId || 0)])
+      return { status: 409, body: { ok: false, error: `Not enough stock for ${it.name}${it.variant_label ? ' ' + it.variant_label : ''}`, id: it.id, variant_id: it.variantId || 0, stock: left } };
+  }
+  const subtotal = r2(want.reduce((s, it) => s + it.line, 0));
+  const orderNumber = nextOrderNumber();
+  db.exec('BEGIN');
+  try {
+    const info = db.prepare(`INSERT INTO orders
+      (order_number,customer_name,customer_phone,market,currency,delivery_method,delivery_address,delivery_area,delivery_zone,payment_method,
+       subtotal,discount,delivery_fee,total,notes,language,items_json,channel,reseller_id,reseller_ref)
+      VALUES(?,?,?,'gm','GMD','pickup',?,'','','account',?,0,0,?,?,'en',?,'reseller',?,?)`).run(
+        orderNumber, rs.name, rs.phone || '', `${rs.name} collects (their own Yobal courier)`, subtotal, subtotal,
+        `${rs.name} order ${ref} — ${rs.name} books its own courier to collect from the shop`, JSON.stringify(want), rs.id, ref);
+    db.prepare("UPDATE orders SET delivery_provider='reseller' WHERE id=?").run(info.lastInsertRowid);
+    decrementStockForItems(want, 'order', orderNumber, rs.name, 'gm');
+    recordInvestorSalesForOrder(info.lastInsertRowid, orderNumber, want);
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch {}
+    console.error('Partner stock:', e.message);
+    return { status: 500, body: { ok: false, error: 'Could not save — nothing was changed. Try again.' } };
+  }
+  logAct(actor, 'reseller_order', `${rs.name} ${ref} → ${orderNumber} (D${subtotal}, they collect)`);
+  return { status: 200, body: { ok: true, order_number: orderNumber, items: lines(want) } };
+}
 /* Tell the reseller's site an order changed (status, courier). Signed like Yobal's own
    webhooks: X-Jeddah-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">. It never
    holds up the order: a failure is only logged. */
@@ -1804,6 +1877,21 @@ async function api(req, res, url) {
   if (r[0] === 'orders' && method === 'POST') {
     const b = await readBody(req);
     const out = await placeOrder(b, { cust: currentCustomer(req), base: siteBase(req), channel: 'online' });
+    return send(res, out.status, out.body);
+  }
+
+  /* ----- PARTNER STOCK LINK — POST /api/partner/stock (see partnerStock) ----- */
+  if (r[0] === 'partner' && r[1] === 'stock' && !r[2]) {
+    if (method !== 'POST') return send(res, 405, { ok: false, error: 'Use POST' });
+    const rs = resellerFromRequest(req);
+    if (!rs) return send(res, 401, { ok: false, error: 'Wrong key' });
+    if (chatRateLimited('rs|' + rs.id, 300, 60 * 1000)) return send(res, 429, { ok: false, error: 'Too many requests — slow down' });
+    const out = partnerStock(rs, await readBody(req), 'Reseller ' + rs.name);
+    if (out.cancel) {
+      await changeOrderStatus(out.cancel.id, { status: 'cancelled' }, 'Reseller ' + rs.name, siteBase(req));
+      let items = []; try { items = JSON.parse(out.cancel.items_json || '[]'); } catch {}
+      return send(res, 200, { ok: true, items: partnerStockLevels(items) });
+    }
     return send(res, out.status, out.body);
   }
 

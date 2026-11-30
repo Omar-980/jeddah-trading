@@ -140,6 +140,22 @@ function fromJeddah(rawBody, header, secret) {
   "owed": 61250, "paid": 50000, "balance": 11250, "payments": [ … ] }</code></pre>
 <p><code>owed</code> counts every order that was not cancelled or returned (goods + delivery). <code>balance</code> is what is left to pay.</p>
 
+<h2>8. If you book your own courier: the stock link</h2>
+<p>Use this <em>instead of</em> sections 2–5 when your own Yobal Express courier collects the parcel from our shop. It is a
+different address, outside <code>/api/reseller/v1</code>, and uses the same API key.</p>
+<p><span class="m post">POST</span><code>https://shopjeddahtrading.com/api/partner/stock</code></p>
+<pre><code>{ "ref": "SK-1234", "reason": "sale",
+  "items": [ { "id": 70, "variant_id": 2, "qty": 1 } ] }</code></pre>
+<ul>
+<li><code>id</code> = our <code>product_id</code>, <code>variant_id</code> = our size id (<code>0</code> when there are no sizes).</li>
+<li><code>"sale"</code> takes the stock and records the order on your account at your price, with <b>no delivery fee</b>; we get the parcel ready for your courier.
+  <code>"cancel"</code> calls that order off and puts the stock back. It works until your courier collects the parcel. After that you get a <code>409</code>; send the goods back to us instead.</li>
+<li>The same <code>ref</code> and <code>reason</code> sent twice changes nothing the second time and still answers OK. All the items go through, or none do. Stock never goes below 0.</li>
+</ul>
+<pre><code>200 {"ok":true,"order_number":"JT-2026-0042","items":[{"id":70,"variant_id":2,"stock":72}]}
+409 {"ok":false,"error":"Not enough stock for Ajwa 500g"}
+401 {"ok":false,"error":"Wrong key"}</code></pre>
+
 <h2>Errors</h2>
 <table>
 <tr><th>Code</th><th>Meaning</th></tr>

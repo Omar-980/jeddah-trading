@@ -148,6 +148,37 @@ try:
     gd = urllib.request.urlopen(BASE + "/reseller-api")
     chk("the developer guide is online", gd.status == 200 and b"/orders" in gd.read())
 
+    # ---- the partner stock link (Sandikart books its own Yobal courier; sends only ids + qty)
+    def ps(b, k=None): return call("/api/partner/stock", b, key=k or key)
+    a0, b0 = stock(tok, A), stock(tok, B)
+    bal0 = call("/api/reseller/v1/account", key=key)["owed"]
+    chk("partner link: wrong key → 401 'Wrong key'", ps({"ref": "SK-2000", "reason": "sale", "items": [{"id": A, "variant_id": 0, "qty": 1}]}, "jtr_bad") == {"_status": 401, "ok": False, "error": "Wrong key"})
+    s1 = ps({"ref": "SK-2000", "reason": "sale", "items": [{"id": A, "variant_id": 0, "qty": 2}, {"id": B, "variant_id": 0, "qty": 1}]})
+    chk("sale: 200, stock down, new levels returned", s1["_status"] == 200 and s1["ok"] and stock(tok, A) == a0 - 2 and stock(tok, B) == b0 - 1
+        and {"id": A, "variant_id": 0, "stock": a0 - 2} in s1["items"], s1)
+    s1b = ps({"ref": "SK-2000", "reason": "sale", "items": [{"id": A, "variant_id": 0, "qty": 2}]})
+    chk("same ref + sale again: OK, nothing taken twice", s1b["_status"] == 200 and s1b["ok"] and stock(tok, A) == a0 - 2, s1b)
+    pr = order_row(tok, s1["order_number"])
+    chk("…recorded as a Sandikart order he collects: 2×320 + 95, no delivery", pr["channel"] == "reseller" and pr["delivery_method"] == "pickup"
+        and pr["delivery_provider"] == "reseller" and pr["delivery_fee"] == 0 and pr["total"] == 735 and pr["payment_method"] == "account", (pr["total"], pr["delivery_method"], pr["delivery_provider"]))
+    chk("…and on his bill", call("/api/reseller/v1/account", key=key)["owed"] == bal0 + 735)
+    big = ps({"ref": "SK-2001", "reason": "sale", "items": [{"id": B, "variant_id": 0, "qty": 1}, {"id": A, "variant_id": 0, "qty": 500}]})
+    chk("not enough stock: 409, the whole request refused", big["_status"] == 409 and big["ok"] is False and big["error"].startswith("Not enough stock for Ajwa")
+        and stock(tok, B) == b0 - 1, big)
+    dup = ps({"ref": "SK-2002", "reason": "sale", "items": [{"id": A, "variant_id": 0, "qty": a0 - 3}, {"id": A, "variant_id": 0, "qty": 2}]})
+    chk("the same product twice counts together against stock", dup["_status"] == 409 and stock(tok, A) == a0 - 2, dup)
+    chk("unknown product: refused, nothing changed", ps({"ref": "SK-2003", "reason": "sale", "items": [{"id": B, "variant_id": 0, "qty": 1}, {"id": 99999, "variant_id": 0, "qty": 1}]})["_status"] == 400 and stock(tok, B) == b0 - 1)
+    chk("bad qty: refused", ps({"ref": "SK-2004", "reason": "sale", "items": [{"id": A, "variant_id": 0, "qty": 0}]})["_status"] == 400)
+    chk("cancel with no sale: 404", ps({"ref": "SK-9999", "reason": "cancel", "items": []})["_status"] == 404)
+    c1 = ps({"ref": "SK-2000", "reason": "cancel", "items": [{"id": A, "variant_id": 0, "qty": 2}]})
+    chk("cancel: stock comes back, off his bill", c1["_status"] == 200 and c1["ok"] and stock(tok, A) == a0 and stock(tok, B) == b0
+        and call("/api/reseller/v1/account", key=key)["owed"] == bal0, c1)
+    c2 = ps({"ref": "SK-2000", "reason": "cancel", "items": [{"id": A, "variant_id": 0, "qty": 2}]})
+    chk("cancel again: OK, nothing added twice", c2["_status"] == 200 and stock(tok, A) == a0)
+    s3 = ps({"ref": "SK-2005", "reason": "sale", "items": [{"id": A, "variant_id": 0, "qty": 1}]})
+    call(f"/api/admin/orders/{order_row(tok, s3['order_number'])['id']}", {"status": "delivered"}, tok, "PATCH")
+    chk("cancel after it was collected: 409, stock unchanged", ps({"ref": "SK-2005", "reason": "cancel", "items": []})["_status"] == 409 and stock(tok, A) == a0 - 1)
+
     # ---- the admin screen
     with sync_playwright() as pw:
         br = pw.chromium.launch(**({'executable_path': CHROME} if CHROME else {}))
