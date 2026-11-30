@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#0c3b22">
+<title>Reseller API — Jeddah Trading</title>
+<meta name="description" content="How a reseller's site lists Jeddah Trading products and sends orders for us to deliver.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Segoe UI',system-ui,sans-serif;background:#faf6ec;color:#0f1d15;line-height:1.6}
+.top{background:#0b3b2e;color:#fff;padding:18px 20px}
+.top .in{max-width:860px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.top img{width:40px;height:40px;border-radius:10px;background:#fff;padding:2px}
+.top b{font-family:Georgia,serif;font-size:1.1rem;display:block}
+.top small{font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;color:#e8cf7a}
+.wrap{max-width:860px;margin:0 auto;padding:30px 16px 70px}
+h1{font-family:Georgia,serif;color:#0b3b2e;font-size:1.7rem;margin-bottom:6px}
+.lead{color:#3a4a40;margin-bottom:22px}
+h2{font-family:Georgia,serif;color:#10502f;font-size:1.2rem;margin:34px 0 10px;padding-top:6px;border-top:1px solid #e6dcc4}
+h3{font-size:1rem;margin:20px 0 6px;color:#0b3b2e}
+p,li{font-size:.95rem;margin-bottom:9px}
+ul,ol{padding-inline-start:22px}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.86em;background:#f3ecdb;padding:1px 5px;border-radius:5px}
+pre{background:#0f1d15;color:#e9f2ec;border-radius:12px;padding:14px 16px;overflow-x:auto;font-size:.82rem;line-height:1.5;margin:8px 0 16px}
+pre code{background:none;padding:0;color:inherit}
+.m{display:inline-block;font-weight:700;font-size:.78rem;padding:2px 8px;border-radius:6px;margin-right:6px;color:#fff;vertical-align:1px}
+.get{background:#1c7d4a}.post{background:#9a7b1f}
+.box{background:#fff;border:1px solid #e6dcc4;border-radius:14px;padding:14px 16px;margin:14px 0}
+table{width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:.88rem}
+th,td{text-align:left;padding:8px 9px;border-bottom:1px solid #e6dcc4;vertical-align:top}
+th{background:#f3ecdb;color:#0b3b2e}
+a{color:#10502f;font-weight:600}
+</style>
+</head>
+<body>
+<div class="top"><div class="in"><img src="/icons/icon-192.png" alt=""><div><b>Jeddah Trading</b><small>Reseller API</small></div></div></div>
+<div class="wrap">
+<h1>Sell our products on your site — we deliver</h1>
+<p class="lead">Your site lists our products at your reseller price, sends each order to us, and we pack it and deliver it to your customer in The Gambia. You collect from your customer; we keep an account of what you owe us (your price for the goods plus delivery) and you settle it with us regularly. Nothing is collected from your customer at the door.</p>
+
+<div class="box">
+  <p><b>Base address:</b> <code id="base">https://shopjeddahtrading.com/api/reseller/v1</code></p>
+  <p><b>Sign every request</b> with your API key: <code>Authorization: Bearer jtr_…</code>. Jeddah Trading gives you the key once. Keep it on your server — never in a web page or app.</p>
+  <p style="margin:0">Requests and answers are JSON. Money is in Gambian dalasi (<code>GMD</code>). Up to 300 requests a minute.</p>
+</div>
+
+<h2>1. Products</h2>
+<p><span class="m get">GET</span><code>/products</code> — everything you can sell, one row per thing a customer can buy (a product sold in sizes gives one row per size). Read it every few hours, or before showing a product, so prices and stock stay right.</p>
+<pre><code>{
+  "currency": "GMD",
+  "discount_pct": 20,
+  "products": [
+    { "sku": "jt-12-5", "product_id": 12, "variant_id": 5,
+      "title": "Ajwa Al Madina — 1kg", "title_ar": "عجوة المدينة — ١ كغ",
+      "description": "…", "category": "Dates",
+      "images": ["https://shopjeddahtrading.com/uploads/…jpg"],
+      "retail_price": 1300,      // our shop price — please don't sell below it
+      "your_price": 1040,        // what you pay us
+      "stock": 18 }
+  ]
+}</code></pre>
+<p>Keep <code>product_id</code> and <code>variant_id</code> with each item on your side — orders refer to them. <code>variant_id</code> is <code>null</code> for a product without sizes.</p>
+
+<h2>2. Delivery price (for your checkout)</h2>
+<p><span class="m post">POST</span><code>/quote</code> — what an order would cost you, delivery included. Nothing is saved.</p>
+<pre><code>{ "items": [ { "product_id": 12, "variant_id": 5, "qty": 2 } ],
+  "delivery": { "lat": 13.4446, "lng": -16.6789 } }
+
+→ { "subtotal": 2080, "delivery_fee": 65, "total": 2145, "currency": "GMD", "area": "Serrekunda", "items": [ … ] }</code></pre>
+<h3>The delivery location</h3>
+<p>Send one of these, best first:</p>
+<table>
+<tr><th>Field</th><th>What it is</th></tr>
+<tr><td><code>lat</code>, <code>lng</code></td><td>The customer's map position (e.g. from "use my location" on your checkout). Most exact.</td></tr>
+<tr><td><code>plus_code</code></td><td>The customer's Google Maps digital address, full form, e.g. <code>7C55C8VC+RC</code>.</td></tr>
+<tr><td><code>zone_id</code></td><td>One of our delivery areas, from <code>GET https://shopjeddahtrading.com/api/zones</code>. Least exact — the courier will call the customer.</td></tr>
+</table>
+<p>Also send <code>address</code> (house, street, landmark) and <code>area</code> as text when you place the order — the courier reads them.</p>
+
+<h2>3. Place an order</h2>
+<p><span class="m post">POST</span><code>/orders</code></p>
+<pre><code>{
+  "reference": "SK-10042",               // YOUR order id — required, unique
+  "items": [ { "product_id": 12, "variant_id": 5, "qty": 2 } ],
+  "customer": { "name": "Awa Njie", "phone": "+2207012345" },
+  "delivery": { "lat": 13.4446, "lng": -16.6789,
+                "address": "Blue gate near the mosque", "area": "Westfield" },
+  "notes": "Call before coming"
+}
+
+→ 201 { "ok": true, "order": { "reference": "SK-10042", "order_number": "JT-2026-0123",
+          "status": "new", "subtotal": 2080, "delivery_fee": 65, "total": 2145, … } }</code></pre>
+<ul>
+<li>Sending the same <code>reference</code> again (e.g. after a timeout) does not make a second order — you get the first one back with <code>"duplicate": true</code>.</li>
+<li>If something is out of stock you get <code>409</code> with <code>"code": "out_of_stock"</code> and the <code>product_id</code> / <code>variant_id</code>. Nothing is ordered.</li>
+<li>Prices always come from us. The <code>total</code> in the answer is what you owe for this order.</li>
+</ul>
+
+<h2>4. Follow an order</h2>
+<p><span class="m get">GET</span><code>/orders/{reference}</code> — the order now. You can also use our <code>order_number</code>.</p>
+<pre><code>{ "order": { "reference": "SK-10042", "status": "out_for_delivery",
+    "delivery": { "provider": "yobal", "courier_status": "picked_up",
+                  "tracking_url": "https://…", "delivery_code": "4821",
+                  "courier_name": "Lamin", "courier_phone": "+2207…" } } }</code></pre>
+<table>
+<tr><th><code>status</code></th><th>Meaning</th></tr>
+<tr><td><code>new</code></td><td>Received — we will confirm it shortly.</td></tr>
+<tr><td><code>confirmed</code> / <code>packed</code></td><td>Confirmed; a courier is being found and the parcel is being packed.</td></tr>
+<tr><td><code>out_for_delivery</code></td><td>The courier has the parcel.</td></tr>
+<tr><td><code>delivered</code></td><td>Delivered to your customer.</td></tr>
+<tr><td><code>cancelled</code></td><td>Called off (by you or us) — not charged.</td></tr>
+<tr><td><code>failed</code> / <code>returned</code></td><td>Could not be delivered — we will contact you.</td></tr>
+</table>
+<p><b>Give your customer the <code>delivery_code</code></b> (and the <code>tracking_url</code> if there is one). The courier only hands the parcel over when the customer tells them that 4-digit code.</p>
+
+<h2>5. Cancel an order</h2>
+<p><span class="m post">POST</span><code>/orders/{reference}/cancel</code> — works until the parcel leaves our shop; after that you get <code>409</code> with <code>"code": "too_late"</code>. A cancelled order is not charged. To change an order, cancel it and send a new one with a new <code>reference</code>.</p>
+
+<h2>6. Updates sent to your site (webhook)</h2>
+<p>Give Jeddah Trading an <code>https://</code> address and we will POST to it whenever one of your orders changes (status, courier found, picked up, delivered):</p>
+<pre><code>POST https://your-site.example/jeddah-webhook
+X-Jeddah-Signature: t=1764500000,v1=5f2c…
+{ "event": "order.updated", "order": { …same as GET /orders/{reference}… } }</code></pre>
+<p>Check it really came from us: compute HMAC-SHA256 of <code>t + "." + raw body</code> with your <b>webhook secret</b>, as hex, and compare it to <code>v1</code> (timing-safe). Reject anything older than 5 minutes. Answer <code>200</code> quickly. If you miss an update, <code>GET /orders/{reference}</code> always has the latest.</p>
+<pre><code>// Node.js
+const crypto = require('crypto');
+function fromJeddah(rawBody, header, secret) {
+  const p = Object.fromEntries(header.split(',').map(kv => kv.split('=')));
+  if (Math.abs(Date.now() / 1000 - Number(p.t)) > 300) return false;
+  const want = crypto.createHmac('sha256', secret).update(p.t + '.' + rawBody).digest('hex');
+  return want.length === p.v1.length && crypto.timingSafeEqual(Buffer.from(want), Buffer.from(p.v1));
+}</code></pre>
+
+<h2>7. Your account</h2>
+<p><span class="m get">GET</span><code>/account</code> — what you owe us now.</p>
+<pre><code>{ "name": "Sandikart", "discount_pct": 20, "orders": 42,
+  "owed": 61250, "paid": 50000, "balance": 11250, "payments": [ … ] }</code></pre>
+<p><code>owed</code> counts every order that was not cancelled or returned (goods + delivery). <code>balance</code> is what is left to pay.</p>
+
+<h2>Errors</h2>
+<table>
+<tr><th>Code</th><th>Meaning</th></tr>
+<tr><td><code>400</code></td><td>Something is missing or wrong — the <code>error</code> text says what.</td></tr>
+<tr><td><code>401</code></td><td>API key missing, wrong, or switched off.</td></tr>
+<tr><td><code>404</code></td><td>No such order (it isn't one of yours).</td></tr>
+<tr><td><code>409</code></td><td>Out of stock, or too late to cancel — see <code>code</code>.</td></tr>
+<tr><td><code>429</code></td><td>Too many requests — wait a little.</td></tr>
+</table>
+<p>Questions: contact Jeddah Trading on WhatsApp.</p>
+</div>
+<script>document.getElementById('base').textContent=location.origin+'/api/reseller/v1';</script>
+</body>
+</html>

@@ -347,6 +347,16 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
 .pay-proof-thumb:hover{border-color:var(--green-600)}
 .order-items{background:#fbf8f0;border:1px solid var(--border);border-radius:10px;padding:12px;margin-top:10px;font-size:.86rem}
 .order-items .oi{display:flex;justify-content:space-between;padding:3px 0}
+/* Resellers */
+.rs-head{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:flex-start}
+.rs-sub{font-size:.8rem;color:var(--muted);margin-top:3px;word-break:break-word}
+.rs-bal{text-align:right}.rs-bal b{display:block;font-family:'Playfair Display',serif;font-size:1.35rem;color:var(--green-800)}.rs-bal small{display:block;font-size:.74rem;color:var(--muted)}
+.rs-card.off{opacity:.65}
+.rs-void td{color:var(--muted);text-decoration:line-through}
+.rs-pays{font-size:.82rem;color:var(--muted);margin-top:10px}.rs-pays div{padding:2px 0}
+.rs-tot{margin-top:10px;font-size:.9rem}.rs-tot small{color:var(--muted)}
+.rs-keys{border:2px solid var(--gold-500);margin-top:16px}.rs-warn{background:#fff7e0;border-radius:10px;padding:10px 12px;font-size:.86rem;margin:8px 0 12px}
+.rs-copy{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}.rs-copy input{font-family:ui-monospace,Consolas,monospace;font-size:.8rem}
 /* Loans: merge bar + edit pop-up */
 .loan-merge{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between;background:#fff7e0;border:1px solid #ecd48a;border-radius:12px;padding:10px 14px;margin-bottom:10px;font-size:.88rem}
 .loan-merge small{color:var(--muted);display:block}
@@ -506,6 +516,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
     <button class="navbtn" data-view="chat" data-perm="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Chat<span class="pill" id="chatPill" style="display:none">0</span></button>
     <button class="navbtn" data-view="whatsapp" data-perm="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21l1.65-4.95A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg>WhatsApp Bot<span class="pill" id="waPill" style="display:none;background:#25D366;color:#063b1e">●</span></button>
     <button class="navbtn" data-view="customers" data-perm="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>Customers</button>
+    <button class="navbtn" data-view="resellers" data-perm="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v8h14v-8"/></svg>Resellers</button>
     <button class="navbtn" data-view="marketing" data-perm="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l18-8-8 18-2.5-7.5z"/></svg>Marketing</button>
     <button class="navbtn" data-view="investors" data-perm="profit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/><circle cx="12" cy="12" r="10"/></svg>Investors</button>
     <button class="navbtn" data-view="reports" data-perm="profit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-6 3 4 5-8"/></svg>Reports</button>
@@ -676,6 +687,24 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
         </div>
       </section>
 
+      <!-- RESELLERS: other shops that list our products and send orders for us to deliver -->
+      <section class="view" id="view-resellers">
+        <div class="page-head"><div><h2>Resellers</h2><p>Shops that sell your products on their own site — orders arrive automatically and you deliver to their customers</p></div><button class="btn btn-outline btn-sm" id="rsRefresh">Refresh</button></div>
+        <div id="rsList"></div>
+        <div class="panel" id="rsAddPanel" data-perm-block="settings" style="margin-top:16px">
+          <h3 style="margin-bottom:12px">Add a reseller</h3>
+          <div class="grid2">
+            <div class="field"><label for="rs_name">Shop name *</label><input id="rs_name" placeholder="e.g. Sandikart"></div>
+            <div class="field"><label for="rs_pct">Their discount (%) *</label><input id="rs_pct" type="number" min="0" max="90" step="1" value="20"></div>
+            <div class="field"><label for="rs_phone">Phone</label><input id="rs_phone" dir="ltr"></div>
+            <div class="field"><label for="rs_email">Email</label><input id="rs_email" dir="ltr"></div>
+            <div class="field" style="grid-column:1/-1"><label for="rs_hook">Their webhook address (optional — their developer gives it)</label><input id="rs_hook" dir="ltr" placeholder="https://…"></div>
+          </div>
+          <button class="btn btn-primary" id="rs_add">Add reseller</button>
+        </div>
+        <div class="panel rs-keys" id="rsKeys" style="display:none"></div>
+      </section>
+
       <section class="view" id="view-customers">
         <div class="page-head"><div><h2>Customers</h2><p>Registered customer accounts, spending, loyalty points and notes</p></div><button class="btn btn-outline btn-sm" id="custRefresh">Refresh</button></div>
         <div class="stat-grid" id="custStats"></div>
@@ -793,7 +822,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
       <section class="view" id="view-orders">
         <div class="page-head"><div><h2>Orders</h2><p>Manage and fulfil customer orders</p></div></div>
         <div class="toolbar"><select id="ordFilter"><option value="">All statuses</option><option value="new">New</option><option value="confirmed">Confirmed</option><option value="paid">Paid</option><option value="packed">Packed</option><option value="out_for_delivery">Out for delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></select>
-          <select id="ordChannel"><option value="">All sales</option><option value="online">Online only (website + WhatsApp)</option><option value="whatsapp">WhatsApp only</option><option value="messenger">Messenger only</option><option value="onsite">In-shop only</option></select></div>
+          <select id="ordChannel"><option value="">All sales</option><option value="online">Online only (website + WhatsApp)</option><option value="whatsapp">WhatsApp only</option><option value="messenger">Messenger only</option><option value="onsite">In-shop only</option><option value="reseller">Resellers only</option></select></div>
         <div id="ordList"></div>
         <div id="ordMore"></div>
       </section>
@@ -1785,7 +1814,7 @@ const GRAD={herbs:'linear-gradient(135deg,#10502f,#1c7d4a)',islamic:'linear-grad
 const svg=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]||ICONS.grid}</svg>`;
 const STATUS=['new','confirmed','paid','packed','out_for_delivery','delivered','cancelled','returned','refunded'];
 const STATUS_LABEL={new:'New',confirmed:'Confirmed',paid:'Paid',packed:'Packed',out_for_delivery:'Out for delivery',delivered:'Delivered',cancelled:'Cancelled',returned:'Returned',refunded:'Refunded'};
-const PAY_LABEL={wave:'WAVE',afri:'AfriMoney',qmoney:'QMoney',bank:'Bank Transfer',cod:'Cash on Delivery',wachat:'WhatsApp'};
+const PAY_LABEL={wave:'WAVE',afri:'AfriMoney',qmoney:'QMoney',bank:'Bank Transfer',cod:'Cash on Delivery',wachat:'WhatsApp',account:'On reseller account — collect nothing'};
 const PERM_LABEL={products:'Products & stock',orders:'Orders',sales:'Record in-shop sales',expenses:'Expenses',reviews:'Reviews',faqs:'FAQ',profit:'View profit / finances',users:'Users & roles',settings:'Settings',delivery:'Deliveries (courier)',chat:'Live chat inbox'};
 const ROLE_LABEL={owner:'Super Admin',manager:'Manager',salesperson:'Salesperson',stock:'Stock keeper',delivery:'Delivery',staff:'Staff'};
 const roleLabel=r=>ROLE_LABEL[r]||(r?r.charAt(0).toUpperCase()+r.slice(1):'Staff');
@@ -2669,6 +2698,7 @@ $$('.navbtn[data-view]').forEach(b=>b.onclick=()=>{
   if(b.dataset.view==='saleshistory'&&typeof loadSalesHistory==='function')loadSalesHistory();
   if(b.dataset.view==='chat'&&typeof loadChats==='function')loadChats();
   if(b.dataset.view==='whatsapp'){loadWhatsApp();waLoadSim(false);clearInterval(WA_TIMER);WA_TIMER=setInterval(waPoll,3000);}
+  if(b.dataset.view==='resellers'&&typeof loadResellers==='function')loadResellers();
   if(b.dataset.view==='loans'){if(typeof loadLoans==='function')loadLoans();if($('#ln_taken')&&!$('#ln_taken').value)$('#ln_taken').value=new Date().toISOString().slice(0,10);if($('#ln_kind').value==='product')fillLoanProducts();}
   if(b.dataset.view==='investors'){if(typeof loadInvestors==='function')loadInvestors();if($('#in_date')&&!$('#in_date').value)$('#in_date').value=new Date().toISOString().slice(0,10);}
 });
@@ -3483,7 +3513,7 @@ $('#ordChannel').onchange=()=>{ORD_SHOWN=ORD_STEP;renderOrders();};
 function renderOrders(){
   const editable=can('orders');
   const ch=$('#ordChannel').value;
-  let list=ch?ORDERS.filter(o=>{const c=o.channel||'online';return ch==='online'?c!=='onsite':c===ch;}):ORDERS;
+  let list=ch?ORDERS.filter(o=>{const c=o.channel||'online';return ch==='online'?(c!=='onsite'&&c!=='reseller'):c===ch;}):ORDERS;
   if(!list.length){
     $('#ordList').innerHTML='<div class="panel" style="text-align:center;color:var(--muted)">No orders to show.</div>';
     $('#ordMore').innerHTML='';
@@ -3500,7 +3530,7 @@ function renderOrders(){
       :('Assalamu alaikum '+(o.customer_name||'')+'! Update on your order '+o.order_number+' from Jeddah Trading — status: '+(STATUS_LABEL[o.status]||o.status)+'. Track it here: '+trackUrl);
     return `<div class="panel" style="margin-bottom:14px">
       <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:flex-start">
-        <div><div style="font-weight:700;color:var(--green-800);font-size:1.05rem">${o.order_number} <span class="tag ${o.status==='delivered'?'green':o.status==='cancelled'?'red':'gold'}">${STATUS_LABEL[o.status]||o.status}</span> <span class="tag ${o.channel==='onsite'?'blue':o.channel==='whatsapp'?'green':o.channel==='messenger'?'fb':'grey'}">${o.channel==='onsite'?'In-shop':o.channel==='whatsapp'?'WhatsApp':o.channel==='messenger'?'Messenger':'Online'}</span></div>
+        <div><div style="font-weight:700;color:var(--green-800);font-size:1.05rem">${o.order_number} <span class="tag ${o.status==='delivered'?'green':o.status==='cancelled'?'red':'gold'}">${STATUS_LABEL[o.status]||o.status}</span> <span class="tag ${o.channel==='onsite'?'blue':o.channel==='whatsapp'?'green':o.channel==='messenger'?'fb':o.channel==='reseller'?'purple':'grey'}">${o.channel==='onsite'?'In-shop':o.channel==='whatsapp'?'WhatsApp':o.channel==='messenger'?'Messenger':o.channel==='reseller'?'🏪 '+esc(o.reseller_name||'Reseller')+(o.reseller_ref?' · '+esc(o.reseller_ref):''):'Online'}</span></div>
           <div style="font-size:.86rem;color:var(--muted);margin-top:3px">${esc(o.customer_name)}${o.customer_phone?' · <span dir="ltr">'+esc(o.customer_phone)+'</span>':''} · ${new Date(o.created_at.replace(' ','T')+'Z').toLocaleString()}${o.staff?' · by '+esc(o.staff):''}</div>
           <div style="font-size:.84rem;margin-top:4px">${o.delivery_method==='home'?'Home delivery':'Shop pickup'}${o.delivery_zone?' · <b>'+esc(o.delivery_zone)+'</b>':''}${o.delivery_address?(' — '+esc(o.delivery_address)+(o.delivery_area?', '+esc(o.delivery_area):'')):''}${plusCodeLink(o)} · ${PAY_LABEL[o.payment_method]||o.payment_method}${o.courier_name?' · 🛵 '+esc(o.courier_name):''}</div>
           ${o.notes?`<div style="font-size:.82rem;color:var(--muted);margin-top:3px">Note: ${esc(o.notes)}</div>`:''}
@@ -3527,13 +3557,114 @@ function renderOrders(){
   $$('[data-ostatus]').forEach(sel=>sel.onchange=async()=>{try{const r=await api('/admin/orders/'+sel.dataset.ostatus,{method:'PATCH',body:JSON.stringify({status:sel.value})});toast(r.yobal&&!r.yobal.ok?'Order updated — but Yobal Express: '+r.yobal.error:r.yobal&&r.yobal.ok&&!r.yobal.already?'Order updated — Yobal Express courier booked ✓':r.whatsapp&&r.whatsapp.sent?'Order updated — customer notified on WhatsApp ✓':'Order updated — use 🔔 Notify status to tell the customer');await loadStats();await loadOrders();}catch(e){toast(e.message);}});
   $$('[data-assign]').forEach(sel=>sel.onchange=()=>assignCourier(sel.dataset.assign,sel.value));
 }
+/* ---------- Resellers ----------
+   Shops that list our products and send orders by API (see /reseller-api). Each card shows what
+   the reseller owes; Statement lists its orders and payments; Record payment books money in.
+   Adding one, or a new key, shows the API key and webhook secret ONCE, to hand to its developer. */
+let RESELLERS=[], RS_API='', RS_GUIDE='', RS_OPEN=null;
+async function loadResellers(){
+  if(!can('orders')||!$('#rsList'))return;
+  try{const d=await api('/admin/resellers');RESELLERS=d.resellers||[];RS_API=d.api_base||'';RS_GUIDE=d.guide||'';}catch(e){toast(e.message);return;}
+  $('#rsAddPanel').style.display=can('settings')?'':'none';
+  renderResellers();
+}
+function renderResellers(){
+  const editable=can('settings');
+  $('#rsList').innerHTML=RESELLERS.length?RESELLERS.map(x=>`<div class="panel rs-card${x.active?'':' off'}" style="margin-bottom:12px">
+      <div class="rs-head">
+        <div><b style="font-size:1.05rem">${esc(x.name)}</b> ${x.active?'<span class="tag green">Active</span>':'<span class="tag grey">Switched off</span>'}
+          <div class="rs-sub">${x.discount_pct}% off shop prices · ${x.orders} order${x.orders===1?'':'s'}${x.phone?' · <span dir="ltr">'+esc(x.phone)+'</span>':''} · key ${esc(x.api_key_prefix||'')}…${x.webhook_url?' · updates → '+esc(x.webhook_url):''}</div></div>
+        <div class="rs-bal"><small>They owe</small><b>${money(x.balance)}</b><small>${money(x.owed)} ordered · ${money(x.paid)} paid</small></div>
+      </div>
+      <div class="row-actions" style="margin-top:10px">
+        <button class="btn btn-outline btn-sm" data-rs-stmt="${x.id}">📄 Statement</button>
+        <button class="btn btn-outline btn-sm" data-rs-pay="${x.id}">💵 Record payment</button>
+        ${editable?`<button class="btn btn-outline btn-sm" data-rs-edit="${x.id}">✏️ Edit</button>
+        <button class="btn btn-outline btn-sm" data-rs-key="${x.id}">🔑 New API key</button>
+        <button class="btn btn-outline btn-sm" data-rs-onoff="${x.id}">${x.active?'Switch off':'Switch on'}</button>`:''}
+      </div>
+      <div class="rs-more" id="rsMore${x.id}"></div>
+    </div>`).join('')
+    :`<div class="panel" style="text-align:center;color:var(--muted)">No resellers yet.${can('settings')?' Add one below — you will get an API key to give their developer.':''}</div>`;
+  if(RS_OPEN)rsStatement(RS_OPEN.id,RS_OPEN.mode);
+}
+function rsKeysBox(name,key,secret){
+  const row=(label,val,id)=>`<div class="field"><label>${label}</label><div class="rs-copy"><input readonly value="${esc(val)}" id="${id}" dir="ltr"><button class="btn btn-outline btn-sm" type="button" data-copy="${id}">Copy</button></div></div>`;
+  const box=$('#rsKeys');
+  box.innerHTML=`<h3>Give these to ${esc(name)}'s developer</h3>
+    <p class="rs-warn">⚠ The API key${secret?' and webhook secret are':' is'} shown <b>only now</b>. Copy ${secret?'them':'it'} somewhere safe and send privately (not in a group chat). If lost, make a new key.</p>
+    ${row('API address',RS_API,'rsk_base')}${row('API key',key,'rsk_key')}${secret?row('Webhook secret',secret,'rsk_sec'):''}${row('Developer guide',RS_GUIDE,'rsk_guide')}
+    <button class="btn btn-primary btn-sm" id="rsKeysDone" type="button">I've saved them</button>`;
+  box.style.display='';box.scrollIntoView({behavior:'smooth',block:'center'});
+  $$('[data-copy]').forEach(b=>b.onclick=()=>{const i=$('#'+b.dataset.copy);i.select();try{navigator.clipboard.writeText(i.value);}catch{document.execCommand('copy');}toast('Copied');});
+  $('#rsKeysDone').onclick=()=>{box.style.display='none';box.innerHTML='';};
+}
+async function rsStatement(id,mode){
+  const el=$('#rsMore'+id);if(!el)return;
+  if(RS_OPEN&&RS_OPEN.id===id&&RS_OPEN.mode===mode&&el.innerHTML&&mode!=='refresh'){el.innerHTML='';RS_OPEN=null;return;}
+  RS_OPEN={id,mode:mode==='refresh'?'stmt':mode};
+  if(RS_OPEN.mode==='pay'){
+    el.innerHTML=`<div class="grid2" style="margin-top:12px">
+      <div class="field"><label>Amount received (D) *</label><input id="rsp_amt" type="number" min="0" step="1"></div>
+      <div class="field"><label>Method</label><select id="rsp_m"><option value="cash">Cash</option><option value="wave">WAVE</option><option value="bank">Bank transfer</option><option value="other">Other</option></select></div>
+      <div class="field"><label>Date</label><input id="rsp_d" type="date" value="${new Date().toISOString().slice(0,10)}"></div>
+      <div class="field"><label>Reference</label><input id="rsp_ref" placeholder="optional"></div></div>
+      <button class="btn btn-primary btn-sm" id="rsp_save" type="button">Save payment</button>`;
+    $('#rsp_amt').focus();
+    $('#rsp_save').onclick=async()=>{
+      try{const r=await api('/admin/resellers/'+id+'/payments',{method:'POST',body:JSON.stringify({amount:+$('#rsp_amt').value,method:$('#rsp_m').value,paid_at:$('#rsp_d').value,reference:$('#rsp_ref').value})});
+        toast('Payment saved — they now owe '+money(r.balance));RS_OPEN={id,mode:'stmt'};await loadResellers();}catch(e){toast(e.message);}
+    };
+    return;
+  }
+  try{
+    const d=await api('/admin/resellers/'+id+'/statement');
+    const ST={new:'New',confirmed:'Confirmed',paid:'Paid',packed:'Packed',out_for_delivery:'Out for delivery',delivered:'Delivered',cancelled:'Cancelled',returned:'Returned',refunded:'Refunded'};
+    el.innerHTML=`<div class="tbl-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th>Their ref</th><th>Our order</th><th>Customer</th><th>Status</th><th style="text-align:right">Goods</th><th style="text-align:right">Delivery</th><th style="text-align:right">Total</th></tr></thead><tbody>
+      ${d.orders.map(o=>`<tr class="${['cancelled','returned','refunded'].includes(o.status)?'rs-void':''}"><td>${(o.created_at||'').slice(0,10)}</td><td>${esc(o.reseller_ref)}</td><td>${o.order_number}</td><td>${esc(o.customer_name)}</td><td>${ST[o.status]||o.status}</td><td style="text-align:right">${money(o.subtotal)}</td><td style="text-align:right">${money(o.delivery_fee)}</td><td style="text-align:right"><b>${money(o.total)}</b></td></tr>`).join('')||'<tr><td colspan="8" style="text-align:center;color:var(--muted)">No orders yet</td></tr>'}
+      </tbody></table></div>
+      ${d.payments.length?`<div class="rs-pays"><b>Payments</b>${d.payments.map(p=>`<div>${p.paid_at} · ${money(p.amount)} · ${esc(p.method)}${p.reference?' · '+esc(p.reference):''} · ${esc(p.by_user||'')}</div>`).join('')}</div>`:''}
+      <div class="rs-tot">Ordered ${money(d.owed)} − paid ${money(d.paid)} = <b>they owe ${money(d.balance)}</b> <small>(cancelled and returned orders don't count)</small></div>`;
+  }catch(e){el.innerHTML=`<p style="color:var(--danger)">${esc(e.message)}</p>`;}
+}
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('[data-rs-stmt],[data-rs-pay],[data-rs-edit],[data-rs-key],[data-rs-onoff]');if(!t)return;
+  const id=+(t.dataset.rsStmt||t.dataset.rsPay||t.dataset.rsEdit||t.dataset.rsKey||t.dataset.rsOnoff);
+  const x=RESELLERS.find(r=>r.id===id);if(!x)return;
+  if(t.dataset.rsStmt)return rsStatement(id,'stmt');
+  if(t.dataset.rsPay)return rsStatement(id,'pay');
+  try{
+    if(t.dataset.rsOnoff){await api('/admin/resellers/'+id,{method:'PATCH',body:JSON.stringify({active:!x.active})});toast(x.active?x.name+' switched off — its key stops working':x.name+' switched on');return loadResellers();}
+    if(t.dataset.rsKey){
+      if(!confirm(`Make a new API key for ${x.name}?\n\nThe current key stops working at once — their site will need the new one.`))return;
+      const sec=confirm('Also make a new webhook secret?\n\nOK = yes, new secret too.  Cancel = keep the current secret.');
+      const r=await api('/admin/resellers/'+id+'/key',{method:'POST',body:JSON.stringify({webhook_secret:sec})});
+      await loadResellers();rsKeysBox(x.name,r.api_key,r.webhook_secret||'');return;
+    }
+    if(t.dataset.rsEdit){
+      const pct=prompt(`${x.name}: discount off shop prices (%)`,x.discount_pct);if(pct===null)return;
+      const hook=prompt('Their webhook address (https://…), or leave empty',x.webhook_url||'');if(hook===null)return;
+      await api('/admin/resellers/'+id,{method:'PATCH',body:JSON.stringify({discount_pct:+pct,webhook_url:hook.trim()})});
+      toast('Saved');return loadResellers();
+    }
+  }catch(err){toast(err.message);}
+});
+$('#rsRefresh').onclick=loadResellers;
+$('#rs_add').onclick=async()=>{
+  const name=$('#rs_name').value.trim();if(!name){toast('Enter the shop name');return;}
+  try{const r=await api('/admin/resellers',{method:'POST',body:JSON.stringify({name,discount_pct:+$('#rs_pct').value,phone:$('#rs_phone').value,email:$('#rs_email').value,webhook_url:$('#rs_hook').value.trim()})});
+    ['rs_name','rs_phone','rs_email','rs_hook'].forEach(i=>$('#'+i).value='');
+    await loadResellers();rsKeysBox(name,r.api_key,r.webhook_secret);toast(name+' added');
+  }catch(e){toast(e.message);}
+};
+
 /* ---------- Editing an order's items ----------
    The customer adds or drops something after ordering. The pop-up lists the order's lines with
    − / + and Remove, and a picker to add a product; every change asks the server for the new
    totals (it owns the money) and Save writes them. Closed once the goods have left the shop. */
 const ORDER_EDITABLE=['new','confirmed','paid','packed'];
 function orderEditable(o){
-  return ORDER_EDITABLE.includes(o.status)&&o.channel!=='onsite'&&!(o.delivery_provider==='yobal'&&['picked_up','delivered'].includes(o.yobal_status));
+  return ORDER_EDITABLE.includes(o.status)&&o.channel!=='onsite'&&o.channel!=='reseller'&&!(o.delivery_provider==='yobal'&&['picked_up','delivered'].includes(o.yobal_status));
 }
 // What is paid and what is owed, under the total.
 function orderPaid(o){

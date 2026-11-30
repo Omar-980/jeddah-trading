@@ -583,6 +583,144 @@ async function placeOrder(b, ctx = {}) {
       delivery_provider: provider || 'own' } };
 }
 
+/* ---------- Resellers (dropshipping) ----------
+   A reseller (e.g. Sandikart) lists our products on its own site. Its site reads our catalogue
+   with its reseller prices, asks what delivery costs, and sends each order here with its own
+   reference; we pack it and deliver to its customer, collecting nothing at the door. The
+   reseller collects from its customer and owes us its price for the goods plus the delivery fee,
+   which it settles from time to time (Resellers screen in the admin).
+   Its price is the shop price less its discount, rounded to the dalasi and never below what the
+   item cost us. Like every order, all of it is worked out here — a number from its site is
+   never used. */
+const resellerKeyHash = k => crypto.createHash('sha256').update(String(k)).digest('hex');
+function resellerFromRequest(req) {
+  const h = String(req.headers.authorization || '');
+  const key = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
+  if (!key) return null;
+  return db.prepare('SELECT * FROM resellers WHERE api_key_hash=? AND active=1').get(resellerKeyHash(key)) || null;
+}
+function resellerUnit(price, cost, pct) {
+  const off = Math.round((Number(price) || 0) * (1 - Math.min(90, Math.max(0, Number(pct) || 0)) / 100));
+  return Math.max(off, Math.ceil(Number(cost) || 0));
+}
+// Order lines at the reseller's prices. Each line keeps the shop price too, for reference.
+function resellerItems(raw, rs) {
+  // The API names it product_id; the shop's own pricing calls it id.
+  const lines = (Array.isArray(raw) ? raw : []).map(i => ({ id: i && (i.product_id != null ? i.product_id : i.id),
+    variant_id: i && i.variant_id, qty: Math.min(999, Math.max(1, Math.trunc(Number(i && i.qty) || 1))) }));
+  const r = resolveSaleItems(lines, 'gm');
+  const items = r.items.map(it => {
+    const price = resellerUnit(it.price, it.cost, rs.discount_pct);
+    return { ...it, retail_price: it.price, price, line: r2(price * it.qty) };
+  });
+  return { items, subtotal: r2(items.reduce((s, it) => s + it.line, 0)) };
+}
+// What the reseller owes: its orders that were not called off, less what it has paid.
+function resellerBalance(id) {
+  const o = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(total),0) owed FROM orders WHERE reseller_id=?
+    AND status NOT IN ('cancelled','returned','refunded')`).get(id);
+  const p = db.prepare('SELECT COALESCE(SUM(amount),0) paid FROM reseller_payments WHERE reseller_id=?').get(id);
+  return { orders: o.n, owed: r2(o.owed), paid: r2(p.paid), balance: r2(o.owed - p.paid) };
+}
+/* Where the parcel goes and what delivery costs. `d` = { lat, lng } or { plus_code } or
+   { zone_id }. With Yobal Express on, the fee is Yobal's price for the spot; otherwise the
+   delivery area's fee. The free-delivery rule is the shop's offer to its own shoppers and does
+   not apply — the reseller always pays delivery. */
+async function resellerDelivery(d) {
+  d = d || {};
+  let lat = d.lat, lng = d.lng, src = 'gps';
+  const plus = PLUS.fromOrder(d.plus_code);
+  if (plus) {
+    if (!YOBAL.validPoint(plus.lat, plus.lng)) return { error: 'That digital address is outside The Gambia' };
+    lat = plus.lat; lng = plus.lng; src = 'code';
+  }
+  let zone = null;
+  if (d.zone_id) zone = queries.zoneById(Number(d.zone_id)) || null;
+  else if (YOBAL.validPoint(lat, lng)) zone = nearestZone(lat, lng) || null;
+  if (!zone && !YOBAL.validPoint(lat, lng)) return { error: 'Send the delivery location: lat and lng, a plus_code, or a zone_id' };
+  if (YOBAL.enabled()) {
+    try {
+      const q = await yobalPrice({ lat, lng, zone, src: plus ? 'code' : 'gps' });
+      return { provider: 'yobal', fee: q.fare, quote: q, zone, point: q.point, plus };
+    } catch (e) { /* Yobal can't price it: our own couriers, at the area's fee */ }
+  }
+  if (!zone) return { error: 'We do not deliver to that location' };
+  const pt = yobalPoint(lat, lng, zone, src);
+  return { provider: 'own', fee: Number(zone.fee) || Number(getSetting('delivery_fee')) || 0, quote: null, zone, point: pt, plus };
+}
+// The order as the reseller's site sees it.
+function resellerOrderView(o) {
+  let items = []; try { items = JSON.parse(o.items_json || '[]'); } catch {}
+  return {
+    reference: o.reseller_ref, order_number: o.order_number, status: o.status,
+    items: items.map(i => ({ product_id: i.id, variant_id: i.variantId || null, title: i.name + (i.variant_label ? ' — ' + i.variant_label : ''),
+      qty: i.qty, price: i.price, line: i.line })),
+    subtotal: o.subtotal, delivery_fee: o.delivery_fee, total: o.total, currency: 'GMD',
+    customer: { name: o.customer_name, phone: o.customer_phone },
+    delivery: { address: o.delivery_address, area: o.delivery_zone || o.delivery_area, provider: o.delivery_provider || 'own',
+      courier_status: o.yobal_status || '', tracking_url: o.yobal_tracking_url || '',
+      // The customer gives this 4-digit code to the courier at the door.
+      delivery_code: YOBAL_DONE.includes(o.status) ? '' : (o.yobal_code || ''),
+      courier_name: o.yobal_courier_name || o.courier_name || '', courier_phone: o.yobal_courier_phone || '' },
+    created_at: o.created_at, delivered_at: o.delivered_at || null,
+  };
+}
+async function createResellerOrder(rs, b) {
+  const ref = String(b.reference || '').trim().slice(0, 80);
+  if (!ref) return { status: 400, body: { error: 'reference is required — your own order id' } };
+  const again = db.prepare('SELECT * FROM orders WHERE reseller_id=? AND reseller_ref=?').get(rs.id, ref);
+  if (again) return { status: 200, body: { ok: true, duplicate: true, order: resellerOrderView(again) } };
+  const cust = b.customer || {};
+  const name = String(cust.name || '').trim().slice(0, 120), phone = String(cust.phone || '').trim().slice(0, 40);
+  if (!name || !phone) return { status: 400, body: { error: 'customer.name and customer.phone are required' } };
+  const { items, subtotal } = resellerItems(b.items, rs);
+  if (!items.length) return { status: 400, body: { error: 'No valid items — check product_id / variant_id' } };
+  // Stock: the order is only accepted if we can send it.
+  for (const it of items) {
+    const row = it.variantId ? db.prepare('SELECT stock s FROM product_variants WHERE id=?').get(it.variantId)
+                             : db.prepare('SELECT stock s FROM products WHERE id=?').get(it.id);
+    const left = row ? Number(row.s) || 0 : 0;
+    if (left < it.qty) return { status: 409, body: { error: `Only ${left} of ${it.name}${it.variant_label ? ' — ' + it.variant_label : ''} in stock`, code: 'out_of_stock', product_id: it.id, variant_id: it.variantId || null } };
+  }
+  const d = b.delivery || {};
+  const del = await resellerDelivery(d);
+  if (del.error) return { status: 400, body: { error: del.error } };
+  const fee = r2(del.fee), total = r2(subtotal + fee);
+  const orderNumber = nextOrderNumber();
+  const info = db.prepare(`INSERT INTO orders
+    (order_number,customer_name,customer_phone,market,currency,delivery_method,delivery_address,delivery_area,delivery_zone,payment_method,
+     subtotal,discount,delivery_fee,total,notes,language,items_json,channel,reseller_id,reseller_ref)
+    VALUES(?,?,?,'gm','GMD','home',?,?,?,'account',?,0,?,?,?,'en',?,'reseller',?,?)`).run(
+      orderNumber, name, phone, String(d.address || '').slice(0, 300), String(d.area || '').slice(0, 120),
+      String(del.zone ? del.zone.name_en : '').slice(0, 120), subtotal, fee, total,
+      (`${rs.name} order ${ref}` + (b.notes ? ' — ' + String(b.notes) : '')).slice(0, 500), JSON.stringify(items), rs.id, ref);
+  const id = info.lastInsertRowid;
+  const pt = del.point;
+  db.prepare(`UPDATE orders SET delivery_provider=?, delivery_lat=?, delivery_lng=?, delivery_loc_src=?, yobal_quote_id=?, yobal_fare=?, delivery_plus_code=? WHERE id=?`)
+    .run(del.provider, pt ? pt.lat : null, pt ? pt.lng : null, pt ? pt.src : '', del.quote ? del.quote.quoteId : '',
+         del.quote ? del.quote.fare : 0, del.plus ? del.plus.code : '', id);
+  decrementStockForItems(items, 'order', orderNumber, rs.name, 'gm');
+  recordInvestorSalesForOrder(id, orderNumber, items);
+  logAct(null, 'reseller_order', `${rs.name} ${ref} → ${orderNumber} (D${total})`);
+  return { status: 201, body: { ok: true, order: resellerOrderView(db.prepare('SELECT * FROM orders WHERE id=?').get(id)) } };
+}
+/* Tell the reseller's site an order changed (status, courier). Signed like Yobal's own
+   webhooks: X-Jeddah-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">. It never
+   holds up the order: a failure is only logged. */
+function notifyReseller(orderId) {
+  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+  if (!o || !o.reseller_id) return;
+  const rs = db.prepare('SELECT * FROM resellers WHERE id=?').get(o.reseller_id);
+  if (!rs || !rs.webhook_url || !/^https?:\/\//.test(rs.webhook_url)) return;
+  const body = JSON.stringify({ event: 'order.updated', order: resellerOrderView(o) });
+  const t = String(Math.floor(Date.now() / 1000));
+  const sig = crypto.createHmac('sha256', rs.webhook_secret || '').update(t + '.' + body).digest('hex');
+  fetch(rs.webhook_url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Jeddah-Signature': `t=${t},v1=${sig}` },
+    body, signal: AbortSignal.timeout(10000) })
+    .then(r => { if (!r.ok) console.error('Reseller webhook', rs.name, r.status); })
+    .catch(e => console.error('Reseller webhook', rs.name, e.message));
+}
+
 /* ---------- WhatsApp assistant ----------
    The engine lives in whatsapp.js. It is created on first use, after every helper it borrows
    from this file (orders, chat inbox, image saving) exists. */
@@ -692,9 +830,11 @@ async function bookYobal(orderId) {
   /* The courier collects whatever is still owed at the door: nothing on an order paid in full,
      the difference on one that grew after it was paid, the whole total otherwise. Yobal pays
      it over at the weekly statement. */
-  const cod = balanceDue(o);
+  // A reseller's order is paid on its account — the courier collects nothing.
+  const cod = o.payment_method === 'account' ? 0 : balanceDue(o);
   const items = (() => { try { return JSON.parse(o.items_json || '[]'); } catch { return []; } })();
   const units = items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
+  const rsName = o.reseller_id ? ((db.prepare('SELECT name FROM resellers WHERE id=?').get(o.reseller_id) || {}).name || '') : '';
   /* Yobal keeps one delivery per reference and hands the same one back if asked again. A delivery
      that was cancelled (an edit, or "book again" after a failure) is re-booked under a new
      reference: JT-2026-0042-1, -2 … */
@@ -715,7 +855,8 @@ async function bookYobal(orderId) {
       /* Ready now: Yobal starts looking for a courier the moment the order is confirmed. (A later
          time made Yobal hold the job until 15 minutes before it, so orders sat "Finding a courier".) */
       readyAt: new Date(),
-      parcelDescription: `${getSetting('store_name') || 'Jeddah Trading'} order ${o.order_number} · ${units} ${units === 1 ? 'item' : 'items'}`,
+      parcelDescription: (rsName ? `${rsName} order ${o.reseller_ref} (via ${getSetting('store_name') || 'Jeddah Trading'} ${o.order_number})`
+        : `${getSetting('store_name') || 'Jeddah Trading'} order ${o.order_number}`) + ` · ${units} ${units === 1 ? 'item' : 'items'}`,
       cod,
     });
     db.prepare(`UPDATE orders SET yobal_delivery_id=?, yobal_status=?, yobal_code=?, yobal_tracking_url=?, yobal_fare=?, yobal_cod=?,
@@ -817,6 +958,12 @@ async function changeOrderStatus(id, b, actor, base) {
     if (['confirmed', 'packed'].includes(nextStatus)) yobal = await bookYobal(id);
     else if ([...TERMINAL, 'failed'].includes(nextStatus)) yobal = await cancelYobal(id);
   }
+  /* A reseller's order: its customer is the reseller's, so we don't message them — the
+     reseller's site is told instead, and tells its customer in its own name. */
+  if (cur.reseller_id) {
+    if (nextStatus !== cur.status || (yobal && yobal.ok)) notifyReseller(id);
+    return { status: 200, body: { ok: true, whatsapp: null, yobal } };
+  }
   // Tell the customer on WhatsApp. A failure here never undoes the status change.
   let whatsapp = null;
   if (nextStatus !== cur.status) whatsapp = await wa().notifyOrder(id, nextStatus, base);
@@ -847,6 +994,7 @@ const EDITABLE_STATUSES = ['new', 'confirmed', 'paid', 'packed'];
 async function editOrderItems(id, b, actor, preview) {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
   if (!o) return { status: 404, body: { error: 'not found' } };
+  if (o.reseller_id) return { status: 400, body: { error: "A reseller's order can't be edited here — the reseller cancels it and sends a new one" } };
   if (!EDITABLE_STATUSES.includes(o.status))
     return { status: 400, body: { error: o.status === 'out_for_delivery' || o.status === 'delivered'
       ? 'The goods have left the shop — this order can no longer be changed'
@@ -1004,7 +1152,8 @@ async function applyYobalEvent(evt, base) {
     case 'delivery.delivered':
       // The code was entered at the door and anything owed was collected — the order is paid.
       set({ yobal_status: 'delivered' });
-      if (!YOBAL_DONE.includes(o.status)) await changeOrderStatus(o.id, { status: 'delivered', payment_status: 'paid' }, 'Yobal Express', base);
+      // A reseller's order is on its account: nothing was collected at the door, so it stays unpaid.
+      if (!YOBAL_DONE.includes(o.status)) await changeOrderStatus(o.id, o.payment_method === 'account' ? { status: 'delivered' } : { status: 'delivered', payment_status: 'paid' }, 'Yobal Express', base);
       break;
     case 'delivery.failed':
       set({ yobal_status: 'failed', yobal_courier_name: '', yobal_courier_phone: '',
@@ -1017,6 +1166,8 @@ async function applyYobalEvent(evt, base) {
     default:
       return done('ignored');
   }
+  // A courier change that didn't move the order's status: the reseller's site hears about it too.
+  if (o.reseller_id && !['delivery.picked_up', 'delivery.delivered'].includes(type)) notifyReseller(o.id);
   return done('applied');
 }
 
@@ -1656,6 +1807,69 @@ async function api(req, res, url) {
     return send(res, out.status, out.body);
   }
 
+  /* ----- RESELLER API (dropshipping) — /api/reseller/v1/…, Authorization: Bearer <reseller key> -----
+     The guide for the reseller's developer is /reseller-api. */
+  if (r[0] === 'reseller' && r[1] === 'v1') {
+    const rs = resellerFromRequest(req);
+    if (!rs) return send(res, 401, { error: 'Invalid or missing API key' });
+    if (chatRateLimited('rs|' + rs.id, 300, 60 * 1000)) return send(res, 429, { error: 'Too many requests — slow down' });
+    const base = siteBase(req);
+    // Everything it can sell, at its price. One row per thing a customer can buy (each size its own row).
+    if (r[2] === 'products' && method === 'GET') {
+      const catName = {};
+      try { for (const c of queries.activeCategories()) catName[c.slug] = c.en; } catch {}
+      const rows = [];
+      for (const p of queries.activeProducts()) {
+        const photos = [p.image, ...(Array.isArray(p.images) ? p.images : [])].filter(Boolean).filter((u, i, a) => a.indexOf(u) === i).map(u => absUrl(base, u));
+        const sizes = p.hasSizes && Array.isArray(p.variants) ? p.variants.filter(v => v.active) : [];
+        for (const v of (sizes.length ? sizes : [null])) {
+          const line = resellerItems([{ id: p.id, variant_id: v ? v.id : 0, qty: 1 }], rs).items[0];
+          if (!line) continue;
+          rows.push({ sku: v ? `jt-${p.id}-${v.id}` : `jt-${p.id}`, product_id: p.id, variant_id: v ? v.id : null,
+            title: p.en.name + (v && v.label_en ? ' — ' + v.label_en : ''), title_ar: (p.ar && p.ar.name ? p.ar.name : '') + (v && v.label_ar ? ' — ' + v.label_ar : ''),
+            description: plain(p.en.desc, 2000), category: catName[p.cat] || p.cat || '', images: photos,
+            retail_price: line.retail_price, your_price: line.price,
+            stock: Math.max(0, Number(v ? v.stock : p.stock) || 0) });
+        }
+      }
+      return send(res, 200, { currency: 'GMD', discount_pct: rs.discount_pct, updated_at: new Date().toISOString(), products: rows });
+    }
+    // What an order would cost it, delivery included — for its checkout. Nothing is saved.
+    if (r[2] === 'quote' && method === 'POST') {
+      const b = await readBody(req);
+      const { items, subtotal } = resellerItems(b.items, rs);
+      if (!items.length) return send(res, 400, { error: 'No valid items — check product_id / variant_id' });
+      const del = await resellerDelivery(b.delivery);
+      if (del.error) return send(res, 400, { error: del.error });
+      return send(res, 200, { items: items.map(i => ({ product_id: i.id, variant_id: i.variantId || null, qty: i.qty, price: i.price, line: i.line })),
+        subtotal, delivery_fee: r2(del.fee), total: r2(subtotal + del.fee), currency: 'GMD', area: del.zone ? del.zone.name_en : '' });
+    }
+    if (r[2] === 'orders' && !r[3] && method === 'POST') {
+      const out = await createResellerOrder(rs, await readBody(req));
+      return send(res, out.status, out.body);
+    }
+    if (r[2] === 'orders' && r[3]) {
+      const ref = decodeURIComponent(r[3]);
+      const o = db.prepare('SELECT * FROM orders WHERE reseller_id=? AND (reseller_ref=? OR order_number=?)').get(rs.id, ref, ref);
+      if (!o) return send(res, 404, { error: 'No such order' });
+      if (!r[4] && method === 'GET') return send(res, 200, { order: resellerOrderView(o) });
+      if (r[4] === 'cancel' && method === 'POST') {
+        if (o.status === 'cancelled') return send(res, 200, { ok: true, order: resellerOrderView(o) });
+        if (!['new', 'confirmed', 'paid', 'packed'].includes(o.status) || ['picked_up', 'delivered'].includes(o.yobal_status))
+          return send(res, 409, { error: 'The parcel has already left the shop — it can no longer be cancelled', code: 'too_late' });
+        await changeOrderStatus(o.id, { status: 'cancelled' }, 'Reseller ' + rs.name, base);
+        return send(res, 200, { ok: true, order: resellerOrderView(db.prepare('SELECT * FROM orders WHERE id=?').get(o.id)) });
+      }
+    }
+    // Its account with us: what it owes and its recent orders and payments.
+    if (r[2] === 'account' && method === 'GET') {
+      const bal = resellerBalance(rs.id);
+      const payments = db.prepare('SELECT amount, method, reference, paid_at FROM reseller_payments WHERE reseller_id=? ORDER BY paid_at DESC, id DESC LIMIT 50').all(rs.id);
+      return send(res, 200, { name: rs.name, discount_pct: rs.discount_pct, currency: 'GMD', ...bal, payments });
+    }
+    return send(res, 404, { error: 'Unknown endpoint — see /reseller-api' });
+  }
+
   /* ----- ADMIN AUTH (rate limited) ----- */
   if (r[0] === 'admin' && r[1] === 'login' && method === 'POST') {
     const b = await readBody(req);
@@ -2044,7 +2258,9 @@ async function api(req, res, url) {
       const rows = status
         ? db.prepare('SELECT * FROM orders WHERE status=? ORDER BY id DESC').all(status)
         : db.prepare('SELECT * FROM orders ORDER BY id DESC').all();
-      rows.forEach(o => { o.items = (() => { try { return JSON.parse(o.items_json); } catch { return []; } })(); delete o.items_json; });
+      const rsNames = Object.fromEntries(db.prepare('SELECT id,name FROM resellers').all().map(x => [x.id, x.name]));
+      rows.forEach(o => { o.items = (() => { try { return JSON.parse(o.items_json); } catch { return []; } })(); delete o.items_json;
+        if (o.reseller_id) o.reseller_name = rsNames[o.reseller_id] || 'Reseller'; });
       return send(res, 200, { orders: rows });
     }
     if (r[1] === 'orders' && r[2] && method === 'PATCH') {
@@ -2535,6 +2751,88 @@ async function api(req, res, url) {
       db.prepare("INSERT INTO loan_changes(loan_id,kind,amount_change,note,by_user) VALUES(?,'delete',?,?,?)").run(l.id, -Number(l.amount), reason, me.username);
       logAct(me.username, 'loan_delete', `${l.party_name} — D${l.amount}${l.paid_amount ? ' (D' + l.paid_amount + ' paid)' : ''}${reason ? ' — ' + reason : ''}`);
       return send(res, 200, { ok: true });
+    }
+
+    /* ---- RESELLERS ----
+       Seeing resellers, their orders and balances, and recording their payments needs 'orders';
+       adding one, changing its discount or webhook, and issuing API keys needs 'settings'.
+       The API key and webhook secret are shown once, when made, and never again. */
+    if (r[1] === 'resellers' && !r[2] && method === 'GET') {
+      if (!hasPerm(me, 'orders')) return send(res, 403, { error: 'No permission' });
+      const list = db.prepare('SELECT id,name,phone,email,discount_pct,api_key_prefix,webhook_url,active,notes,created_at FROM resellers ORDER BY active DESC, name').all()
+        .map(x => ({ ...x, ...resellerBalance(x.id), has_webhook_secret: true }));
+      return send(res, 200, { resellers: list, api_base: siteBase(req) + '/api/reseller/v1', guide: siteBase(req) + '/reseller-api' });
+    }
+    // https only — plain http is allowed just for this computer (testing).
+    const okHookUrl = u => /^https:\/\/[^\s]+$/.test(u) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(u);
+    const newResellerKey = () => 'jtr_' + crypto.randomBytes(24).toString('base64url');
+    if (r[1] === 'resellers' && !r[2] && method === 'POST') {
+      if (!requirePerm(req, res, 'settings')) return;
+      const b = await readBody(req);
+      const name = String(b.name || '').trim().slice(0, 80);
+      if (!name) return send(res, 400, { error: 'Enter the reseller name' });
+      const pct = Math.min(90, Math.max(0, Number(b.discount_pct)));
+      if (!Number.isFinite(pct)) return send(res, 400, { error: 'Enter the discount %' });
+      const webhook = String(b.webhook_url || '').trim().slice(0, 300);
+      if (webhook && !okHookUrl(webhook)) return send(res, 400, { error: 'The webhook address must start with https://' });
+      const key = newResellerKey(), secret = crypto.randomBytes(24).toString('base64url');
+      const info = db.prepare('INSERT INTO resellers(name,phone,email,discount_pct,api_key_hash,api_key_prefix,webhook_url,webhook_secret,notes) VALUES(?,?,?,?,?,?,?,?,?)')
+        .run(name, String(b.phone || '').slice(0, 30), String(b.email || '').slice(0, 120), pct, resellerKeyHash(key), key.slice(0, 10), webhook, secret, String(b.notes || '').slice(0, 300));
+      logAct(me.username, 'reseller_create', `${name} (${pct}% off)`);
+      return send(res, 201, { ok: true, id: info.lastInsertRowid, api_key: key, webhook_secret: secret });
+    }
+    if (r[1] === 'resellers' && r[2] && !r[3] && method === 'PATCH') {
+      if (!requirePerm(req, res, 'settings')) return;
+      const x = db.prepare('SELECT * FROM resellers WHERE id=?').get(Number(r[2]));
+      if (!x) return send(res, 404, { error: 'not found' });
+      const b = await readBody(req);
+      const webhook = b.webhook_url !== undefined ? String(b.webhook_url || '').trim().slice(0, 300) : x.webhook_url;
+      if (webhook && !okHookUrl(webhook)) return send(res, 400, { error: 'The webhook address must start with https://' });
+      const pct = b.discount_pct !== undefined ? Math.min(90, Math.max(0, Number(b.discount_pct) || 0)) : x.discount_pct;
+      db.prepare('UPDATE resellers SET name=?, phone=?, email=?, discount_pct=?, webhook_url=?, active=?, notes=? WHERE id=?')
+        .run(b.name !== undefined ? (String(b.name).trim().slice(0, 80) || x.name) : x.name,
+             b.phone !== undefined ? String(b.phone).slice(0, 30) : x.phone, b.email !== undefined ? String(b.email).slice(0, 120) : x.email,
+             pct, webhook, b.active !== undefined ? (b.active ? 1 : 0) : x.active, b.notes !== undefined ? String(b.notes).slice(0, 300) : x.notes, x.id);
+      logAct(me.username, 'reseller_edit', x.name + (pct !== x.discount_pct ? ` (${x.discount_pct}% → ${pct}%)` : ''));
+      return send(res, 200, { ok: true });
+    }
+    // New API key (the old one stops working at once), and optionally a new webhook secret.
+    if (r[1] === 'resellers' && r[2] && r[3] === 'key' && method === 'POST') {
+      if (!requirePerm(req, res, 'settings')) return;
+      const x = db.prepare('SELECT * FROM resellers WHERE id=?').get(Number(r[2]));
+      if (!x) return send(res, 404, { error: 'not found' });
+      const b = await readBody(req);
+      const key = newResellerKey(), out = { ok: true, api_key: key };
+      db.prepare('UPDATE resellers SET api_key_hash=?, api_key_prefix=? WHERE id=?').run(resellerKeyHash(key), key.slice(0, 10), x.id);
+      if (b.webhook_secret) {
+        out.webhook_secret = crypto.randomBytes(24).toString('base64url');
+        db.prepare('UPDATE resellers SET webhook_secret=? WHERE id=?').run(out.webhook_secret, x.id);
+      }
+      logAct(me.username, 'reseller_key', x.name + ': new API key' + (b.webhook_secret ? ' and webhook secret' : ''));
+      return send(res, 200, out);
+    }
+    // Statement: its orders and payments, and the balance.
+    if (r[1] === 'resellers' && r[2] && r[3] === 'statement' && method === 'GET') {
+      if (!hasPerm(me, 'orders')) return send(res, 403, { error: 'No permission' });
+      const x = db.prepare('SELECT id,name,discount_pct FROM resellers WHERE id=?').get(Number(r[2]));
+      if (!x) return send(res, 404, { error: 'not found' });
+      const orders = db.prepare(`SELECT id, order_number, reseller_ref, status, customer_name, subtotal, delivery_fee, total, created_at, delivered_at
+        FROM orders WHERE reseller_id=? ORDER BY id DESC LIMIT 300`).all(x.id);
+      const payments = db.prepare('SELECT * FROM reseller_payments WHERE reseller_id=? ORDER BY paid_at DESC, id DESC').all(x.id);
+      return send(res, 200, { reseller: x, ...resellerBalance(x.id), orders, payments });
+    }
+    if (r[1] === 'resellers' && r[2] && r[3] === 'payments' && method === 'POST') {
+      if (!hasPerm(me, 'orders')) return send(res, 403, { error: 'No permission' });
+      const x = db.prepare('SELECT * FROM resellers WHERE id=?').get(Number(r[2]));
+      if (!x) return send(res, 404, { error: 'not found' });
+      const b = await readBody(req);
+      const amount = r2(Number(b.amount) || 0);
+      if (amount <= 0) return send(res, 400, { error: 'Enter the amount received' });
+      db.prepare('INSERT INTO reseller_payments(reseller_id,amount,method,reference,notes,paid_at,by_user) VALUES(?,?,?,?,?,?,?)')
+        .run(x.id, amount, String(b.method || 'cash').slice(0, 30), String(b.reference || '').slice(0, 60), String(b.notes || '').slice(0, 300),
+             /^\d{4}-\d{2}-\d{2}$/.test(b.paid_at || '') ? b.paid_at : new Date().toISOString().slice(0, 10), me.username);
+      logAct(me.username, 'reseller_payment', `${x.name} — D${amount}`);
+      return send(res, 201, { ok: true, ...resellerBalance(x.id) });
     }
 
     // ---- LIVE CHAT: staff inbox ----
@@ -4121,6 +4419,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/delete-account' || url.pathname === '/delete-account/') {
       return serveStatic(res, PUBLIC_DIR, 'delete-account.html', req.method);
+    }
+    // The guide for a reseller's developer (no secrets in it).
+    if (url.pathname === '/reseller-api' || url.pathname === '/reseller-api/') {
+      return serveStatic(res, PUBLIC_DIR, 'reseller-api.html', req.method);
     }
     /* Android app links. Once the Play app is signed, its certificate fingerprint goes in
        Settings and this file tells Android the app and this website are the same business —
