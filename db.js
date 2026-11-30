@@ -633,6 +633,41 @@ if (!columnExists('orders', 'delivery_lat'))        db.exec('ALTER TABLE orders 
 if (!columnExists('orders', 'delivery_lng'))        db.exec('ALTER TABLE orders ADD COLUMN delivery_lng REAL');
 // 'gps' = the customer's own location; 'code' = their digital address; 'zone' = only their zone's centre (approximate)
 if (!columnExists('orders', 'delivery_loc_src'))    db.exec("ALTER TABLE orders ADD COLUMN delivery_loc_src TEXT DEFAULT ''");
+/* Resellers (dropshipping): another shop lists our products on its own site and sends each
+   order to us by API; we pack and deliver to its customer. The reseller collects from its
+   customer and owes us its reseller price plus the delivery fee for every order; it pays us
+   from time to time. Only a hash of its API key is kept. The webhook secret signs the order
+   updates we send to its site, so it is kept as is. */
+db.exec(`CREATE TABLE IF NOT EXISTS resellers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  phone TEXT DEFAULT '',
+  email TEXT DEFAULT '',
+  discount_pct REAL NOT NULL DEFAULT 20,
+  api_key_hash TEXT DEFAULT '',
+  api_key_prefix TEXT DEFAULT '',
+  webhook_url TEXT DEFAULT '',
+  webhook_secret TEXT DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1,
+  notes TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
+db.exec(`CREATE TABLE IF NOT EXISTS reseller_payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reseller_id INTEGER NOT NULL,
+  amount REAL NOT NULL,
+  method TEXT DEFAULT 'cash',
+  reference TEXT DEFAULT '',
+  notes TEXT DEFAULT '',
+  paid_at TEXT NOT NULL,
+  by_user TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
+if (!columnExists('orders', 'reseller_id'))  db.exec('ALTER TABLE orders ADD COLUMN reseller_id INTEGER');
+if (!columnExists('orders', 'reseller_ref')) db.exec("ALTER TABLE orders ADD COLUMN reseller_ref TEXT DEFAULT ''");
+// One order per reseller reference — sending the same order twice returns the first.
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_reseller_ref ON orders(reseller_id, reseller_ref) WHERE reseller_id IS NOT NULL');
+
 /* Loans can be changed after they are recorded: more lent or some taken back, several loans to
    one person merged into one, a mistaken record deleted. A merged or deleted loan keeps its row
    (status 'merged' / 'deleted', hidden from the list and totals) and every change is kept here. */
