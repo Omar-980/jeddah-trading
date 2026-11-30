@@ -2427,13 +2427,113 @@ async function api(req, res, url) {
       }
       return send(res, 400, { error: 'Choose how the loan was settled' });
     }
-    if (r[1] === 'loans' && r[2] && method === 'PATCH') {
+    /* Merge several active loans of one person into one. { ids:[…], note }
+       All must be active and the same way round (they owe us, or we owe them). The oldest loan
+       stays and takes on the others' amounts and payments; the others are kept as 'merged'.
+       A goods loan merged in becomes money owed for those goods (they stay where they are). */
+    if (r[1] === 'loans' && r[2] === 'merge' && method === 'POST') {
+      if (!hasPerm(me, 'expenses')) return send(res, 403, { error: 'No permission' });
+      const b = await readBody(req);
+      const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Boolean))];
+      const list = ids.map(id => queries.loanById(id)).filter(Boolean).sort((a, c) => a.id - c.id);
+      if (list.length < 2 || list.length !== ids.length) return send(res, 400, { error: 'Choose two or more loans to merge' });
+      if (list.some(l => l.status !== 'active')) return send(res, 400, { error: 'Only active loans can be merged' });
+      if (new Set(list.map(l => l.direction)).size > 1) return send(res, 400, { error: "Loans they owe us and loans we owe can't be merged together" });
+      const [target, ...rest] = list;
+      const amount = r2(list.reduce((s, l) => s + Number(l.amount), 0));
+      const paid = r2(list.reduce((s, l) => s + Number(l.paid_amount), 0));
+      const dateTaken = list.map(l => l.date_taken).filter(Boolean).sort()[0] || target.date_taken;
+      const dateDue = list.map(l => l.date_due).filter(Boolean).sort()[0] || null;
+      const goods = list.filter(l => l.kind === 'product').map(l => `${l.product_name} ×${l.qty}`);
+      const notes = [target.notes, ...rest.map(l => l.notes), goods.length ? 'Goods: ' + goods.join(', ') : '']
+        .map(s => String(s || '').trim()).filter(Boolean).filter((s, i, a) => a.indexOf(s) === i).join(' · ').slice(0, 500);
+      const phone = list.map(l => l.party_phone).find(Boolean) || '';
+      const note = String(b.note || '').trim().slice(0, 300);
+      db.prepare(`UPDATE loans SET kind='cash', product_id=NULL, product_name='', qty=0, amount=?, paid_amount=?, date_taken=?, date_due=?,
+          notes=?, party_phone=? WHERE id=?`).run(amount, paid, dateTaken, dateDue, notes, phone, target.id);
+      const ch = db.prepare('INSERT INTO loan_changes(loan_id,kind,amount_change,other_loan_id,note,by_user) VALUES(?,?,?,?,?,?)');
+      for (const l of rest) {
+        db.prepare("UPDATE loans SET status='merged', notes=? WHERE id=?").run(`Merged into loan #${target.id}` + (l.notes ? ' · ' + l.notes : ''), l.id);
+        ch.run(target.id, 'merge_in', Number(l.amount), l.id, note, me.username);
+        ch.run(l.id, 'merged', 0, target.id, note, me.username);
+      }
+      logAct(me.username, 'loan_merge', `${list.length} loans of ${target.party_name} → #${target.id} (D${amount}, paid D${paid})`);
+      return send(res, 200, { ok: true, id: target.id, amount, paid_amount: paid });
+    }
+    // A loan's change history, newest first.
+    if (r[1] === 'loans' && r[2] && r[3] === 'changes' && method === 'GET') {
+      if (!hasPerm(me, 'expenses')) return send(res, 403, { error: 'No permission' });
+      return send(res, 200, { changes: db.prepare('SELECT * FROM loan_changes WHERE loan_id=? ORDER BY id DESC').all(Number(r[2])) });
+    }
+    /* Edit a loan. { party_name, party_phone, date_due, notes } on any loan;
+       { adjust, note } on an active cash loan: +D to lend more, −D to take some off;
+       { qty_adjust, note } on an active goods loan: more or fewer of the same product — the stock
+       and the value move with it. A loan can't go below what has already been paid. */
+    if (r[1] === 'loans' && r[2] && !r[3] && method === 'PATCH') {
       if (!hasPerm(me, 'expenses')) return send(res, 403, { error: 'No permission' });
       const l = queries.loanById(Number(r[2]));
-      if (!l) return send(res, 404, { error: 'not found' });
+      if (!l || ['merged', 'deleted'].includes(l.status)) return send(res, 404, { error: 'not found' });
       const b = await readBody(req);
-      if (b.date_due !== undefined) db.prepare('UPDATE loans SET date_due=? WHERE id=?').run(/^\d{4}-\d{2}-\d{2}$/.test(b.date_due || '') ? b.date_due : null, l.id);
-      if (b.notes !== undefined) db.prepare('UPDATE loans SET notes=? WHERE id=?').run(String(b.notes).slice(0, 500), l.id);
+      const note = String(b.note || '').trim().slice(0, 300);
+      const adjust = r2(Number(b.adjust) || 0), qtyAdj = Math.trunc(Number(b.qty_adjust) || 0);
+      if ((adjust || qtyAdj) && l.status !== 'active') return send(res, 400, { error: 'This loan is settled — record a new loan instead' });
+      let newAmount = Number(l.amount), newQty = Number(l.qty) || 0, stockDelta = 0;
+      if (adjust && l.kind === 'cash') newAmount = r2(newAmount + adjust);
+      if (qtyAdj && l.kind === 'product') {
+        newQty = newQty + qtyAdj;
+        if (newQty < 1) return send(res, 400, { error: 'A goods loan needs at least 1 item — delete it instead' });
+        const unit = l.qty ? Number(l.amount) / l.qty : 0;
+        newAmount = r2(newAmount + unit * qtyAdj);
+        stockDelta = l.direction === 'given' ? -qtyAdj : qtyAdj;   // more lent out leaves the shelf
+        if (stockDelta < 0) {
+          const p = db.prepare('SELECT stock FROM products WHERE id=?').get(l.product_id);
+          if (!p || p.stock < -stockDelta) return send(res, 400, { error: 'Only ' + (p ? p.stock : 0) + ' in stock' });
+        }
+      }
+      if (newAmount <= 0) return send(res, 400, { error: 'A loan must be more than D0 — delete it instead' });
+      if (newAmount + 0.001 < Number(l.paid_amount))
+        return send(res, 400, { error: `They have already paid D${l.paid_amount} — the loan can't be less than that` });
+      const done = l.status === 'active' && newAmount <= Number(l.paid_amount) + 0.001;
+      if (stockDelta) {
+        db.prepare('UPDATE products SET stock = MAX(0, stock + ?) WHERE id=?').run(stockDelta, l.product_id);
+        logMove(l.product_id, stockDelta, 'loan', 'LOAN change — ' + l.party_name, me.username);
+      }
+      const name = b.party_name !== undefined ? String(b.party_name).trim().slice(0, 80) : l.party_name;
+      if (!name) return send(res, 400, { error: 'Enter the person or company name' });
+      db.prepare(`UPDATE loans SET party_name=?, party_phone=?, date_due=?, notes=?, amount=?, qty=?,
+          status=CASE WHEN ? THEN 'paid' ELSE status END, settle_mode=CASE WHEN ? THEN 'cash' ELSE settle_mode END WHERE id=?`)
+        .run(name,
+             b.party_phone !== undefined ? String(b.party_phone).replace(/[^0-9+ ]/g, '').slice(0, 30) : l.party_phone,
+             b.date_due !== undefined ? (/^\d{4}-\d{2}-\d{2}$/.test(b.date_due || '') ? b.date_due : null) : l.date_due,
+             b.notes !== undefined ? String(b.notes).slice(0, 500) : l.notes,
+             newAmount, newQty, done ? 1 : 0, done ? 1 : 0, l.id);
+      const amountChange = r2(newAmount - Number(l.amount));
+      if (amountChange || qtyAdj) {
+        db.prepare('INSERT INTO loan_changes(loan_id,kind,amount_change,qty_change,note,by_user) VALUES(?,?,?,?,?,?)')
+          .run(l.id, amountChange > 0 ? 'add' : 'reduce', amountChange, l.kind === 'product' ? qtyAdj : 0, note, me.username);
+        logAct(me.username, 'loan_change', `${l.party_name}: D${l.amount} → D${newAmount}${note ? ' — ' + note : ''}`);
+      } else if (['party_name', 'party_phone', 'date_due', 'notes'].some(k => b[k] !== undefined)) {
+        db.prepare("INSERT INTO loan_changes(loan_id,kind,note,by_user) VALUES(?,'edit',?,?)").run(l.id, note, me.username);
+      }
+      return send(res, 200, { ok: true, amount: newAmount, qty: newQty, status: done ? 'paid' : l.status });
+    }
+    /* Delete a loan recorded by mistake. { reason }. It never happened: goods it took off the
+       shelf go back (or goods it added come off), unless they were already returned. The row is
+       kept as 'deleted' for the record and disappears from the list and the totals. */
+    if (r[1] === 'loans' && r[2] && !r[3] && method === 'DELETE') {
+      if (!hasPerm(me, 'expenses')) return send(res, 403, { error: 'No permission' });
+      const l = queries.loanById(Number(r[2]));
+      if (!l || ['merged', 'deleted'].includes(l.status)) return send(res, 404, { error: 'not found' });
+      const b = await readBody(req);
+      const reason = String(b.reason || '').trim().slice(0, 300);
+      if (l.kind === 'product' && l.product_id && l.status !== 'returned' && l.qty) {
+        const delta = l.direction === 'given' ? l.qty : -l.qty;
+        db.prepare('UPDATE products SET stock = MAX(0, stock + ?) WHERE id=?').run(delta, l.product_id);
+        logMove(l.product_id, delta, 'loan_return', 'LOAN deleted — ' + l.party_name, me.username);
+      }
+      db.prepare("UPDATE loans SET status='deleted' WHERE id=?").run(l.id);
+      db.prepare("INSERT INTO loan_changes(loan_id,kind,amount_change,note,by_user) VALUES(?,'delete',?,?,?)").run(l.id, -Number(l.amount), reason, me.username);
+      logAct(me.username, 'loan_delete', `${l.party_name} — D${l.amount}${l.paid_amount ? ' (D' + l.paid_amount + ' paid)' : ''}${reason ? ' — ' + reason : ''}`);
       return send(res, 200, { ok: true });
     }
 

@@ -633,6 +633,20 @@ if (!columnExists('orders', 'delivery_lat'))        db.exec('ALTER TABLE orders 
 if (!columnExists('orders', 'delivery_lng'))        db.exec('ALTER TABLE orders ADD COLUMN delivery_lng REAL');
 // 'gps' = the customer's own location; 'code' = their digital address; 'zone' = only their zone's centre (approximate)
 if (!columnExists('orders', 'delivery_loc_src'))    db.exec("ALTER TABLE orders ADD COLUMN delivery_loc_src TEXT DEFAULT ''");
+/* Loans can be changed after they are recorded: more lent or some taken back, several loans to
+   one person merged into one, a mistaken record deleted. A merged or deleted loan keeps its row
+   (status 'merged' / 'deleted', hidden from the list and totals) and every change is kept here. */
+db.exec(`CREATE TABLE IF NOT EXISTS loan_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  loan_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,                 -- add | reduce | edit | merge_in | merged | delete
+  amount_change REAL NOT NULL DEFAULT 0,
+  qty_change INTEGER NOT NULL DEFAULT 0,
+  other_loan_id INTEGER,
+  note TEXT DEFAULT '',
+  by_user TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+)`);
 /* Editing an order after it was placed (customer adds or drops something).
    amount_paid: what the customer has actually paid so far. 0 on older rows — for those a 'paid'
    order counts as paid in full (its total), so nothing changes for them.
@@ -1500,7 +1514,8 @@ const queries = {
         FROM investor_deposits d WHERE d.investor_id=?
     ) ORDER BY at DESC LIMIT ?`).all(investorId, investorId, investorId, investorId, limit),
   // Loans (credit given to customers/friends, and credit the store takes from suppliers/lenders)
-  allLoans: () => db.prepare('SELECT * FROM loans ORDER BY (status=\'active\') DESC, date_due ASC, id DESC').all()
+  // Merged and deleted loans stay in the database for the record but are not listed.
+  allLoans: () => db.prepare('SELECT * FROM loans WHERE status NOT IN (\'merged\',\'deleted\') ORDER BY (status=\'active\') DESC, date_due ASC, id DESC').all()
     .map(l => ({ ...l, overdue: l.status === 'active' && l.date_due && l.date_due < new Date().toISOString().slice(0, 10) })),
   loanById: (id) => db.prepare('SELECT * FROM loans WHERE id=?').get(id),
   loansDue: (days = 3) => db.prepare(`SELECT * FROM loans WHERE status='active' AND date_due IS NOT NULL AND date_due!=''
