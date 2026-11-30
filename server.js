@@ -143,6 +143,9 @@ function markOrderPaid(order, amount, via, ref) {
     .run(r2(amount), order.id);
   logAct(null, 'payment_received', `${order.order_number} paid ${amount} via Modem Pay (${via}${ref ? ' ' + ref : ''})`);
   wa().notifyOrder(order.id, 'paid').catch(() => {});   // "we received your payment" on WhatsApp
+  // Paid online: book the courier now, or, if a cash-on-delivery booking already exists, rebook it
+  // so the courier no longer collects money that has been paid.
+  if (order.delivery_provider === 'yobal') setImmediate(() => syncYobalBooking(order.id).catch(e => console.error('Yobal booking:', e.message)));
   return 'paid';
 }
 
@@ -579,6 +582,10 @@ async function placeOrder(b, ctx = {}) {
         payError = 'We could not open the payment page. Your order is saved — pay on delivery or send us a transfer.';
       }
     }
+    /* Yobal Express: a cash-on-delivery order books the courier straight away. An order paid
+       online is booked once the payment lands (markOrderPaid), so the courier never collects
+       money already paid; other payment methods are booked when staff confirm the order. */
+    if (provider === 'yobal' && autoBooksOnPlacing(b.payment_method)) queueYobalBooking(info.lastInsertRowid);
     return { status: 201, body: { ok: true, order_number: orderNumber, id: info.lastInsertRowid, subtotal, discount, redeemed, delivery_fee: fee, total, currency, market, payment_link: payLink, payment_error: payError,
       delivery_provider: provider || 'own' } };
 }
@@ -878,6 +885,13 @@ async function yobalPrice({ lat, lng, zone, quoteId, src }) {
 }
 
 const YOBAL_DONE = ['delivered', 'cancelled', 'returned', 'refunded', 'failed'];
+/** Payment methods whose orders book the Yobal courier as soon as they are placed. */
+function autoBooksOnPlacing(method) { return ['cod', 'cash'].includes(String(method || 'cod')); }
+/** Books in the background, so the customer's checkout never waits on Yobal. Problems are kept
+    on the order (yobal_error) and staff can book again from the order, or by confirming it. */
+function queueYobalBooking(orderId) {
+  setImmediate(() => bookYobal(orderId).catch(e => console.error('Yobal booking:', e.message)));
+}
 /* What the customer has paid so far, and what is still owed. Older orders have no amount_paid:
    for them 'paid' means paid in full. */
 function amountPaid(o) {
@@ -886,6 +900,27 @@ function amountPaid(o) {
   return 0;
 }
 const balanceDue = o => Math.max(0, r2((Number(o.total) || 0) - amountPaid(o)));
+
+/** Keeps the Yobal booking in step with what the customer still owes. Not booked yet: books it.
+    Booked, but the amount to collect has changed (items edited, or paid online after a
+    cash-on-delivery order was booked): calls that courier off and books again for the new amount. */
+async function syncYobalBooking(orderId) {
+  const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
+  if (!o || o.delivery_provider !== 'yobal') return null;
+  if (!o.yobal_delivery_id || ['failed', 'cancelled', 'booking_failed'].includes(o.yobal_status)) return bookYobal(o.id);
+  const due = o.payment_method === 'account' ? 0 : balanceDue(o);
+  if (r2(due) === r2(Number(o.yobal_cod) || 0)) return { ok: true, already: true };
+  try {
+    if (YOBAL.mode() !== 'test' && !String(o.yobal_delivery_id).startsWith('test_')) await YOBAL.cancel(o.yobal_delivery_id, 'order_changed');
+    db.prepare("UPDATE orders SET yobal_status='cancelled', yobal_quote_id='' WHERE id=?").run(o.id);
+    return await bookYobal(o.id);
+  } catch (e) {
+    const msg = e.code === 'already_picked_up' ? "Yobal's courier already has the parcel — tell them the new amount: " + money(due, o.currency)
+      : "Couldn't change the Yobal booking — tell their operations team the courier should collect " + money(due, o.currency);
+    db.prepare('UPDATE orders SET yobal_error=? WHERE id=?').run(msg, o.id);
+    return { ok: false, error: msg };
+  }
+}
 /** Books the Yobal courier for an order. Safe to call again: an order is booked once. */
 async function bookYobal(orderId) {
   const o = db.prepare('SELECT * FROM orders WHERE id=?').get(orderId);
@@ -1175,19 +1210,7 @@ async function editOrderItems(id, b, actor, preview) {
   // Yobal Express: a booked courier must collect the new amount.
   let yobal = null;
   if (o.delivery_provider === 'yobal' && o.yobal_delivery_id && !['failed', 'cancelled', 'booking_failed'].includes(o.yobal_status)) {
-    const fresh = db.prepare('SELECT * FROM orders WHERE id=?').get(o.id);
-    if (r2(balanceDue(fresh)) !== r2(Number(o.yobal_cod) || 0)) {
-      try {
-        if (YOBAL.mode() !== 'test' && !String(o.yobal_delivery_id).startsWith('test_')) await YOBAL.cancel(o.yobal_delivery_id, 'order_changed');
-        db.prepare("UPDATE orders SET yobal_status='cancelled', yobal_quote_id='' WHERE id=?").run(o.id);
-        yobal = await bookYobal(o.id);
-      } catch (e) {
-        const msg = e.code === 'already_picked_up' ? "Yobal's courier already has the parcel — tell them the new amount: " + money(balanceDue(fresh), o.currency)
-          : "Couldn't change the Yobal booking — tell their operations team the courier should collect " + money(balanceDue(fresh), o.currency);
-        db.prepare('UPDATE orders SET yobal_error=? WHERE id=?').run(msg, o.id);
-        yobal = { ok: false, error: msg };
-      }
-    }
+    yobal = await syncYobalBooking(o.id);
   }
   return { status: 200, body: { ok: true, ...summary, yobal } };
 }
