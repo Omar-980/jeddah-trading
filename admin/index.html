@@ -1058,12 +1058,16 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
 
       <section class="view" id="view-expenses">
         <div class="page-head"><div><h2>Expenses</h2><p>Track money going out so you can see real profit</p></div></div>
-        <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="stat alert"><div class="lbl">Total expenses</div><div class="num" id="expTotal">D0</div></div></div>
+        <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="stat alert"><div class="lbl">Total expenses</div><div class="num" id="expTotal">D0</div></div>
+          <div class="stat alert"><div class="lbl">Ads this month</div><div class="num" id="expAdsMonth">D0</div></div>
+          <div class="stat"><div class="lbl">Profit before ads (this month)</div><div class="num" id="expBeforeAds">D0</div></div>
+          <div class="stat profit" id="expAfterAdsBox"><div class="lbl">Profit after ads (this month)</div><div class="num" id="expAfterAds">D0</div><div class="sub" id="expAdNote" style="font-size:.78rem;color:var(--muted);margin-top:4px"></div></div></div>
         <form class="panel" id="expenseForm">
           <h3>Add an expense</h3>
           <div class="grid2">
             <div class="field"><label>Date</label><input id="ex_date" type="date"></div>
-            <div class="field"><label>Category</label><input id="ex_cat" placeholder="e.g. Rent, Stock, Transport" list="exCats"><datalist id="exCats"><option>Rent</option><option>Stock purchase</option><option>Transport</option><option>Salaries</option><option>Utilities</option><option>Marketing</option><option>Other</option></datalist></div>
+            <div class="field"><label>Category</label><input id="ex_cat" placeholder="e.g. Rent, Stock, Transport" list="exCats"><datalist id="exCats"><option>Advertising</option><option>Rent</option><option>Stock purchase</option><option>Transport</option><option>Salaries</option><option>Utilities</option><option>Other</option></datalist></div>
+            <div class="field" id="ex_platWrap" style="display:none"><label>Where was the ad?</label><select id="ex_plat"><option value="">— choose —</option><option>Facebook &amp; Instagram</option><option>TikTok</option><option>Google</option><option>WhatsApp</option><option>Snapchat</option><option>Radio / TV</option><option>Posters &amp; flyers</option><option>Influencer</option><option>Other</option></select></div>
             <div class="field"><label>Amount (GMD)</label><input id="ex_amount" type="number" min="0" step="1"></div>
             <div class="field"><label>Description</label><input id="ex_desc" placeholder="What was it for?"></div>
           </div>
@@ -2855,7 +2859,7 @@ async function runReport(){
     const t=REP.totals||{};
     let cards='';
     if(type==='sales')cards=statCard('Orders',t.orders,'inbox')+statCard('Revenue',money(t.revenue),'cash');
-    else if(type==='pl')cards=statCard('Goods sold',money(REP.goods),'cash')+statCard('Delivery charged',money(REP.delivery),'truck')+statCard('Total takings',money(REP.revenue),'cash')+statCard('Cost of goods',money(REP.cogs),'box')+statCard('Gross profit',money(REP.grossProfit),'coins','profit')+statCard('Expenses',money(REP.expenses),'cash','alert')+statCard('Net profit',money(REP.netProfit),'coins',REP.netProfit<0?'alert':'profit');
+    else if(type==='pl')cards=statCard('Goods sold',money(REP.goods),'cash')+statCard('Delivery charged',money(REP.delivery),'truck')+statCard('Total takings',money(REP.revenue),'cash')+statCard('Cost of goods',money(REP.cogs),'box')+statCard('Gross profit',money(REP.grossProfit),'coins','profit')+statCard('Profit before ads',money(REP.profitBeforeAds),'coins',REP.profitBeforeAds<0?'alert':'profit')+statCard('Advertising',money(REP.adSpend||0),'cash','alert')+statCard('Expenses (all, ads included)',money(REP.expenses),'cash','alert')+statCard('Net profit (after ads)',money(REP.netProfit),'coins',REP.netProfit<0?'alert':'profit')+(REP.adSpend>0?statCard('Goods sold per D1 of ads','D'+REP.salesPerAdDalasi,'cash'):'');
     else if(type==='payments')cards=statCard('Orders',t.orders,'inbox')+statCard('Revenue',money(t.revenue),'cash');
     else if(type==='customers')cards=statCard('Customers',t.customers,'cart')+statCard('Total spent',money(t.spent),'cash');
     else if(type==='expenses')cards=statCard('Entries',t.count,'box')+statCard('Total',money(t.amount),'cash','alert');
@@ -2864,7 +2868,8 @@ async function runReport(){
     $('#repSummary').innerHTML=cards;
     if(type==='pl'){
       $('#repHead').innerHTML='<tr><th>Expense category</th><th>Amount</th></tr>';
-      $('#repRows').innerHTML=(REP.expRows||[]).map(rw=>`<tr><td>${esc(rw.category)}</td><td><b>${money(rw.amount)}</b></td></tr>`).join('')||'<tr><td colspan="2" style="text-align:center;color:var(--muted);padding:22px">No expenses in this period.</td></tr>';
+      $('#repRows').innerHTML=((REP.expRows||[]).map(rw=>`<tr><td>${esc(rw.category)}</td><td><b>${money(rw.amount)}</b></td></tr>`).join('')||'<tr><td colspan="2" style="text-align:center;color:var(--muted);padding:22px">No expenses in this period.</td></tr>')
+        +((REP.adRows||[]).length?`<tr><th colspan="2" style="padding-top:18px">Advertising, by platform</th></tr>`+REP.adRows.map(rw=>`<tr><td>📣 ${esc(rw.platform)}</td><td><b>${money(rw.amount)}</b></td></tr>`).join(''):'');
       return;
     }
     const cols=REP_COLS[type]||[];
@@ -2886,7 +2891,7 @@ if($('#repRun')){
     if(!REP){toast('Run a report first');return;}
     const type=REP.__type;
     let csv='';
-    if(type==='pl'){csv='Metric,Amount\nGoods sold,'+REP.goods+'\nDelivery charged,'+REP.delivery+'\nTotal takings,'+REP.revenue+'\nCOGS,'+REP.cogs+'\nGross profit,'+REP.grossProfit+'\nExpenses,'+REP.expenses+'\nNet profit,'+REP.netProfit+'\n\nExpense category,Amount\n'+(REP.expRows||[]).map(rw=>JSON.stringify(rw.category)+','+rw.amount).join('\n');}
+    if(type==='pl'){csv='Metric,Amount\nGoods sold,'+REP.goods+'\nDelivery charged,'+REP.delivery+'\nTotal takings,'+REP.revenue+'\nCOGS,'+REP.cogs+'\nGross profit,'+REP.grossProfit+'\nProfit before ads,'+REP.profitBeforeAds+'\nAdvertising,'+(REP.adSpend||0)+'\nExpenses (all),'+REP.expenses+'\nNet profit (after ads),'+REP.netProfit+'\n\nExpense category,Amount\n'+(REP.expRows||[]).map(rw=>JSON.stringify(rw.category)+','+rw.amount).join('\n');}
     else{const cols=REP_COLS[type]||[];csv=cols.map(c=>c[1]).join(',')+'\n'+(REP.rows||[]).map(rw=>cols.map(c=>{const v=rw[c[0]];return typeof v==='string'?JSON.stringify(v):(v==null?'':v);}).join(',')).join('\n');}
     const aEl=document.createElement('a');aEl.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);aEl.download=type+'-report.csv';aEl.click();
     toast('Report downloaded');
@@ -4807,14 +4812,21 @@ function stopScanner(){
 }
 
 /* ---------- Expenses ---------- */
-async function loadExpenses(){const d=await api('/admin/expenses');EXPENSES=d.expenses;$('#expTotal').textContent=money(d.total);renderExpenses();}
+const isAdCat=c=>/^(advertising|ads|advert|adverts|marketing)$/i.test(String(c||'').trim());
+async function loadExpenses(){const d=await api('/admin/expenses');EXPENSES=d.expenses;$('#expTotal').textContent=money(d.total);
+  const m=d.month||{};$('#expAdsMonth').textContent=money(m.ads||0);$('#expBeforeAds').textContent=money(m.profitBeforeAds||0);$('#expAfterAds').textContent=money(m.profitAfterAds||0);
+  $('#expAfterAdsBox').className='stat '+((m.profitAfterAds||0)<0?'alert':'profit');
+  $('#expAdNote').textContent=m.ads>0?(m.profitAfterAds<0?'The ads cost more than the shop made this month':`Every D1 on ads: D${m.salesPerAdDalasi} of goods sold`):'No ads logged this month';
+  renderExpenses();}
+$('#ex_cat').addEventListener('input',()=>{$('#ex_platWrap').style.display=isAdCat($('#ex_cat').value)?'':'none';});
 function renderExpenses(){
-  $('#expRows').innerHTML=EXPENSES.map(x=>`<tr><td>${x.spent_on}</td><td><span class="tag gold">${esc(x.category)}</span></td><td class="hide-sm" style="color:var(--muted)">${esc(x.description||'')}</td><td><b>${money(x.amount)}</b></td><td><div class="row-actions"><button class="btn btn-danger btn-sm" data-exp-del="${x.id}">Delete</button></div></td></tr>`).join('')||`<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:30px">No expenses logged yet.</td></tr>`;
+  $('#expRows').innerHTML=EXPENSES.map(x=>`<tr><td>${x.spent_on}</td><td><span class="tag gold">${esc(x.category)}${x.ad_platform?' · '+esc(x.ad_platform):''}</span></td><td class="hide-sm" style="color:var(--muted)">${esc(x.description||'')}</td><td><b>${money(x.amount)}</b></td><td><div class="row-actions"><button class="btn btn-danger btn-sm" data-exp-del="${x.id}">Delete</button></div></td></tr>`).join('')||`<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:30px">No expenses logged yet.</td></tr>`;
 }
 $('#expenseForm').onsubmit=async e=>{
   e.preventDefault();
-  const body={spent_on:$('#ex_date').value||undefined,category:$('#ex_cat').value||'General',description:$('#ex_desc').value,amount:+$('#ex_amount').value};
+  const body={spent_on:$('#ex_date').value||undefined,category:$('#ex_cat').value||'General',description:$('#ex_desc').value,amount:+$('#ex_amount').value,ad_platform:$('#ex_plat').value};
   if(!(body.amount>0)){toast('Enter a valid amount');return;}
+  if(isAdCat(body.category)&&!body.ad_platform){toast('Choose where the ad was');return;}
   try{await api('/admin/expenses',{method:'POST',body:JSON.stringify(body)});toast('Expense added');$('#ex_amount').value='';$('#ex_desc').value='';await loadExpenses();await loadStats();}catch(err){toast(err.message);}
 };
 

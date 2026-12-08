@@ -3144,14 +3144,20 @@ async function api(req, res, url) {
     // ---- EXPENSES ----
     if (r[1] === 'expenses' && method === 'GET') {
       if (!hasPerm(me, 'expenses')) return send(res, 403, { error: 'No permission' });
-      return send(res, 200, { expenses: queries.allExpenses(), total: queries.totalExpenses() });
+      // This month at a glance: what the ads cost and what is left after them.
+      const m0 = new Date().toISOString().slice(0, 8) + '01', today = new Date().toISOString().slice(0, 10);
+      const pl = queries.report('pl', m0, today);
+      return send(res, 200, { expenses: queries.allExpenses(), total: queries.totalExpenses(),
+        month: { ads: pl.adSpend, profitBeforeAds: pl.profitBeforeAds, profitAfterAds: pl.netProfit, salesPerAdDalasi: pl.salesPerAdDalasi } });
     }
     if (r[1] === 'expenses' && method === 'POST') {
       if (!requirePerm(req, res, 'expenses')) return;
       const b = await readBody(req);
       if (!(Number(b.amount) > 0)) return send(res, 400, { error: 'Enter a valid amount' });
-      const info = db.prepare('INSERT INTO expenses(spent_on,category,description,amount,created_by) VALUES(?,?,?,?,?)')
-        .run(b.spent_on || new Date().toISOString().slice(0,10), String(b.category||'General').slice(0,60), String(b.description||'').slice(0,200), Number(b.amount), me.username);
+      const cat = String(b.category||'General').trim().slice(0,60) || 'General';
+      const plat = /^(advertising|ads|advert|adverts|marketing)$/i.test(cat) ? String(b.ad_platform||'').trim().slice(0,40) : '';
+      const info = db.prepare('INSERT INTO expenses(spent_on,category,description,amount,created_by,ad_platform) VALUES(?,?,?,?,?,?)')
+        .run(b.spent_on || new Date().toISOString().slice(0,10), cat, String(b.description||'').slice(0,200), Number(b.amount), me.username, plat);
       return send(res, 201, { ok: true, id: info.lastInsertRowid });
     }
     if (r[1] === 'expenses' && r[2] && method === 'DELETE') {
