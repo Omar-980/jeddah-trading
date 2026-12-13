@@ -108,6 +108,29 @@ a{color:inherit}
 .navbtn.active{background:var(--gold-500);color:#3a2e07;font-weight:600}
 .navbtn .pill{margin-left:auto;background:var(--danger);color:#fff;font-size:.68rem;font-weight:700;border-radius:9px;padding:1px 7px;min-width:18px;text-align:center}
 .navbtn.active .pill{background:var(--green-800);color:#fff}
+/* Sections: a short sidebar of sections, and inside each a plain row of tabs (one page on screen at a time). */
+.sb-group{font-size:.66rem;letter-spacing:.16em;text-transform:uppercase;color:rgba(255,255,255,.5);padding:16px 14px 4px;flex-shrink:0}
+.secbtn .sec-pill{margin-left:auto}
+.sectabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:-6px 0 22px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.sectabs::-webkit-scrollbar{display:none}
+.sectabs.solo{display:none}
+.sectabs .navbtn{width:auto;flex-shrink:0;white-space:nowrap;min-height:44px;padding:10px 14px;border-radius:0;background:none;color:var(--muted);font-weight:600;font-size:.9rem;
+  border-bottom:2.5px solid transparent;margin-bottom:-1px;gap:7px}
+.sectabs .navbtn svg{display:none}
+.sectabs .navbtn:hover{background:none;color:var(--green-800)}
+.sectabs .navbtn.active{background:none;color:var(--green-700);border-bottom-color:var(--green-700)}
+.sectabs .navbtn .pill{margin-left:0}
+.sectabs .navbtn.active .pill{background:var(--danger)}
+.sectabs .navbtn.off-sec{display:none!important}
+/* Sub-tabs inside a page: one part of the page at a time. */
+.subtabs{display:flex;gap:6px;margin:0 0 16px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.subtabs::-webkit-scrollbar{display:none}
+.subtabs button{flex-shrink:0;white-space:nowrap;min-height:40px;padding:8px 16px;border-radius:999px;border:1px solid var(--border);background:#fff;color:var(--muted);font-weight:600;font-size:.86rem;cursor:pointer}
+.subtabs button:hover{color:var(--green-800);border-color:var(--green-700)}
+.subtabs button.on{background:var(--green-700);border-color:var(--green-700);color:#fff}
+[data-subpane].sub-off{display:none!important}
+.wa-layout:not(:has(> [data-subpane="assistant"]:not(.sub-off))){display:block}
+.wa-layout:not(:has(> [data-subpane="assistant"]:not(.sub-off))) > div > .panel + .panel{margin-top:16px}
 .sb-foot{margin-top:auto;border-top:1px solid rgba(255,255,255,.12);padding-top:12px;flex-shrink:0}
 .sb-user{font-size:.78rem;color:rgba(255,255,255,.6);padding:4px 10px 10px}
 .sb-user b{color:#fff;display:block;font-size:.9rem}
@@ -501,29 +524,14 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
   <div class="sb-overlay" id="sbOverlay"></div>
   <aside class="sidebar" id="sidebar">
     <div class="sb-brand"><div class="sb-brand-txt"><b>Jeddah Trading</b><small id="sbRole">Admin</small></div><button class="sb-close" id="sbClose" aria-label="Close menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>
-    <button class="navbtn active" data-view="overview" data-perm="*"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>Overview</button>
-    <button class="navbtn" data-view="products" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/></svg>Products</button>
-    <button class="navbtn" data-view="categories" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Categories</button>
-    <button class="navbtn" data-view="suppliers" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M21 3l-7 7M8 21H3v-5M3 21l7-7"/><rect x="3" y="3" width="7" height="7"/></svg>Suppliers</button>
-    <button class="navbtn" data-view="inventory" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 7L12 3 4 7v10l8 4 8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/><path d="M8 5l8 4"/></svg>Inventory</button>
-    <button class="navbtn" data-view="purchasing" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11V6a3 3 0 0 1 6 0v5"/><path d="M5 9h14l1 12H4z"/></svg>Purchasing</button>
-    <button class="navbtn" data-view="recordsale" data-perm="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M2 9h20M6 13h4"/></svg>Record Sale</button>
-    <button class="navbtn" data-view="saleshistory" data-perm="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/><path d="M18 8h.01"/></svg>Sales History</button>
-    <button class="navbtn" data-view="orders" data-perm="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/></svg>Orders<span class="pill" id="ordPill" style="display:none">0</span></button>
-    <button class="navbtn" data-view="deliveries" data-perm="delivery"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><path d="M16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>Deliveries<span class="pill" id="delPill" style="display:none">0</span></button>
-    <button class="navbtn" data-view="expenses" data-perm="expenses"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Expenses</button>
-    <button class="navbtn" data-view="loans" data-perm="expenses"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 9V7a5 5 0 0 0-10 0v2M5 9h14l-1 12H6z"/><path d="M12 13v4"/></svg>Loans<span class="pill" id="loanPill" style="display:none">0</span></button>
-    <button class="navbtn" data-view="chat" data-perm="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Chat<span class="pill" id="chatPill" style="display:none">0</span></button>
-    <button class="navbtn" data-view="whatsapp" data-perm="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21l1.65-4.95A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg>WhatsApp Bot<span class="pill" id="waPill" style="display:none;background:#25D366;color:#063b1e">●</span></button>
-    <button class="navbtn" data-view="customers" data-perm="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>Customers</button>
-    <button class="navbtn" data-view="resellers" data-perm="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v8h14v-8"/></svg>Resellers</button>
-    <button class="navbtn" data-view="marketing" data-perm="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l18-8-8 18-2.5-7.5z"/></svg>Marketing</button>
-    <button class="navbtn" data-view="investors" data-perm="profit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/><circle cx="12" cy="12" r="10"/></svg>Investors</button>
-    <button class="navbtn" data-view="reports" data-perm="profit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-6 3 4 5-8"/></svg>Reports</button>
-    <button class="navbtn" data-view="reviews" data-perm="reviews"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4 2 7L12 16l-6.5 4 2-7L2 9h7z"/></svg>Reviews<span class="pill" id="revPill" style="display:none">0</span></button>
-    <button class="navbtn" data-view="faqs" data-perm="faqs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>FAQ</button>
-    <button class="navbtn" data-view="users" data-perm="users"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Users &amp; Roles</button>
-    <button class="navbtn" data-view="settings" data-perm="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 7 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3 14.6a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 7l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 11 3.09V3a2 2 0 0 1 4 0v.09c0 .68.41 1.29 1.02 1.51"/></svg>Settings</button>
+    <button class="navbtn secbtn active" data-sec="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg><span>Overview</span><span class="pill sec-pill" style="display:none"></span></button>
+    <button class="navbtn secbtn" data-sec="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/></svg><span>Orders &amp; sales</span><span class="pill sec-pill" style="display:none"></span></button>
+    <button class="navbtn secbtn" data-sec="stock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/></svg><span>Stock</span><span class="pill sec-pill" style="display:none"></span></button>
+    <button class="navbtn secbtn" data-sec="customers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg><span>Customers</span><span class="pill sec-pill" style="display:none"></span></button>
+    <button class="navbtn secbtn" data-sec="money"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg><span>Money</span><span class="pill sec-pill" style="display:none"></span></button>
+    <button class="navbtn secbtn" data-sec="growth"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg><span>Growth</span><span class="pill sec-pill" style="display:none"></span></button>
+    <div class="sb-group">Admin</div>
+    <button class="navbtn secbtn" data-sec="admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 7 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3 14.6a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 7l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 11 3.09V3a2 2 0 0 1 4 0v.09c0 .68.41 1.29 1.02 1.51"/></svg><span>Settings &amp; staff</span><span class="pill sec-pill" style="display:none"></span></button>
     <div class="sb-foot">
       <div class="sb-user">Signed in as<b id="sbUser">—</b></div>
       <a class="navbtn" href="/" target="_blank"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6M10 14L21 3"/></svg>View Store</a>
@@ -538,6 +546,31 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
         <button id="mtLogout" class="mt-danger"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Log out</button>
       </div></div>
     <main class="main">
+      <nav class="sectabs" id="secTabs" aria-label="Pages in this section">
+        <button class="navbtn active" data-view="overview" data-perm="*"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>Overview</button>
+        <button class="navbtn" data-view="orders" data-perm="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/></svg>Orders<span class="pill" id="ordPill" style="display:none">0</span></button>
+        <button class="navbtn" data-view="recordsale" data-perm="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M2 9h20M6 13h4"/></svg>Record a sale</button>
+        <button class="navbtn" data-view="saleshistory" data-perm="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-6"/><path d="M18 8h.01"/></svg>Sales history</button>
+        <button class="navbtn" data-view="deliveries" data-perm="delivery"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><path d="M16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>Deliveries<span class="pill" id="delPill" style="display:none">0</span></button>
+        <button class="navbtn" data-view="products" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/></svg>Products</button>
+        <button class="navbtn" data-view="inventory" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 7L12 3 4 7v10l8 4 8-4z"/><path d="M4 7l8 4 8-4M12 11v10"/><path d="M8 5l8 4"/></svg>Stock levels</button>
+        <button class="navbtn" data-view="categories" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Categories</button>
+        <button class="navbtn" data-view="purchasing" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11V6a3 3 0 0 1 6 0v5"/><path d="M5 9h14l1 12H4z"/></svg>Buying</button>
+        <button class="navbtn" data-view="suppliers" data-perm="products"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 3h5v5M21 3l-7 7M8 21H3v-5M3 21l7-7"/><rect x="3" y="3" width="7" height="7"/></svg>Suppliers</button>
+        <button class="navbtn" data-view="customers" data-perm="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>Customers</button>
+        <button class="navbtn" data-view="chat" data-perm="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Chat<span class="pill" id="chatPill" style="display:none">0</span></button>
+        <button class="navbtn" data-view="whatsapp" data-perm="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21l1.65-4.95A8.5 8.5 0 1 1 8 19.6z"/><path d="M9 10h.01M12 10h.01M15 10h.01"/></svg>WhatsApp<span class="pill" id="waPill" style="display:none;background:#25D366;color:#063b1e">●</span></button>
+        <button class="navbtn" data-view="reviews" data-perm="reviews"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l3 7h7l-5.5 4 2 7L12 16l-6.5 4 2-7L2 9h7z"/></svg>Reviews<span class="pill" id="revPill" style="display:none">0</span></button>
+        <button class="navbtn" data-view="faqs" data-perm="faqs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/></svg>FAQs</button>
+        <button class="navbtn" data-view="reports" data-perm="profit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-6 3 4 5-8"/></svg>Reports</button>
+        <button class="navbtn" data-view="expenses" data-perm="expenses"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Expenses</button>
+        <button class="navbtn" data-view="loans" data-perm="expenses"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 9V7a5 5 0 0 0-10 0v2M5 9h14l-1 12H6z"/><path d="M12 13v4"/></svg>Loans<span class="pill" id="loanPill" style="display:none">0</span></button>
+        <button class="navbtn" data-view="investors" data-perm="profit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/><circle cx="12" cy="12" r="10"/></svg>Investors</button>
+        <button class="navbtn" data-view="marketing" data-perm="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l18-8-8 18-2.5-7.5z"/></svg>Marketing</button>
+        <button class="navbtn" data-view="resellers" data-perm="orders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v8h14v-8"/></svg>Resellers</button>
+        <button class="navbtn" data-view="settings" data-perm="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.82 1.17V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 7 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3 14.6a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 7l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 11 3.09V3a2 2 0 0 1 4 0v.09c0 .68.41 1.29 1.02 1.51"/></svg>Settings</button>
+        <button class="navbtn" data-view="users" data-perm="users"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>Staff &amp; access</button>
+      </nav>
 
       <section class="view on" id="view-overview">
         <div class="page-head"><div><h2 id="dashGreeting">Overview</h2><p id="dashDate">A snapshot of your store today</p></div><button class="btn btn-outline btn-sm" id="refreshStats">Refresh</button></div>
@@ -584,8 +617,9 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
         <div class="page-head"><div><h2>WhatsApp Bot</h2><p>Your shop assistant on WhatsApp and Facebook Messenger — it answers, shows products, takes orders and tracks deliveries</p></div>
           <div style="display:flex;gap:8px;align-items:center"><span id="waStatus" class="tag grey">…</span><button class="btn btn-outline btn-sm" id="waRefresh">Refresh</button></div></div>
         <div class="stat-grid" id="waStats"></div>
+        <nav class="subtabs" data-subtabs="whatsapp"><button type="button" data-sub="assistant">Assistant</button><button type="button" data-sub="updates">Order updates</button><button type="button" data-sub="connect">Connect</button></nav>
         <div class="wa-layout">
-          <div class="panel wa-simpanel">
+          <div data-subpane="assistant" class="panel wa-simpanel">
             <h3>🧪 Try it here first</h3>
             <p class="wa-help">This phone talks to the real assistant using your real products. Orders placed here are marked <b>TEST</b> in Orders — cancel them afterwards and the stock goes back.</p>
             <div class="wa-simbar">
@@ -602,11 +636,11 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
             </div>
           </div>
           <div>
-            <div class="panel">
+            <div data-subpane="assistant" class="panel">
               <h3>Customers talking to the assistant</h3>
               <div id="waSessions"><p class="wa-help">No conversations yet.</p></div>
             </div>
-            <div class="panel" id="waNotifyPanel">
+            <div data-subpane="updates" class="panel" id="waNotifyPanel">
               <h3>📦 Automatic order updates</h3>
               <p class="wa-help">When you change an order's status, the customer gets a message by itself on WhatsApp or Messenger (wherever they ordered) — no need to press 🔔 Notify.</p>
               <label class="wa-check"><input type="checkbox" id="waNotifyOn"> <b>Send automatic order updates</b></label>
@@ -627,7 +661,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
               <h3 style="margin-top:22px">Recent updates sent</h3>
               <div id="waUpdates"><p class="wa-help">None yet.</p></div>
             </div>
-            <div class="panel" id="msgConnPanel">
+            <div data-subpane="connect" class="panel" id="msgConnPanel">
               <h3>Connect Facebook Messenger <span id="msgStatus" class="tag grey" style="vertical-align:middle">…</span></h3>
               <p class="wa-help">The same assistant answers people who message your <b>Jeddah Trading Facebook Page</b> — great for customers coming from your Facebook ads.</p>
               <details class="wa-steps"><summary>How to connect (about 10 minutes)</summary>
@@ -652,7 +686,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
               </div>
               <div id="msgTestOut" class="wa-help" style="margin-top:10px"></div>
             </div>
-            <div class="panel" id="waConnPanel">
+            <div data-subpane="connect" class="panel" id="waConnPanel">
               <h3>Connect your WhatsApp number</h3>
               <details class="wa-steps"><summary>How to connect (about 20 minutes, one time)</summary>
                 <ol>
@@ -690,8 +724,9 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
       <!-- RESELLERS: other shops that list our products and send orders for us to deliver -->
       <section class="view" id="view-resellers">
         <div class="page-head"><div><h2>Resellers</h2><p>Shops that sell your products on their own site — orders arrive automatically and you deliver to their customers</p></div><button class="btn btn-outline btn-sm" id="rsRefresh">Refresh</button></div>
-        <div id="rsList"></div>
-        <div class="panel" id="rsAddPanel" data-perm-block="settings" style="margin-top:16px">
+        <nav class="subtabs" data-subtabs="resellers"><button type="button" data-sub="list">Resellers</button><button type="button" data-sub="add" data-sub-perm=settings>Add a reseller</button></nav>
+        <div data-subpane="list" id="rsList"></div>
+        <div data-subpane="add" class="panel" id="rsAddPanel" data-perm-block="settings" style="margin-top:16px">
           <h3 style="margin-bottom:12px">Add a reseller</h3>
           <div class="grid2">
             <div class="field"><label for="rs_name">Shop name *</label><input id="rs_name" placeholder="e.g. Sandikart"></div>
@@ -718,7 +753,8 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
       <!-- MARKETING -->
       <section class="view" id="view-marketing">
         <div class="page-head"><div><h2>Marketing</h2><p>Coupons, homepage banners and the loyalty programme</p></div></div>
-        <div class="panel">
+        <nav class="subtabs" data-subtabs="marketing"><button type="button" data-sub="coupons">Coupons</button><button type="button" data-sub="banners">Homepage banners</button><button type="button" data-sub="loyalty">Loyalty &amp; referrals</button></nav>
+        <div data-subpane="loyalty" class="panel">
           <h3>Loyalty &amp; referral programme</h3>
           <div class="grid2">
             <div class="field"><label>Customer earns 1 point per … GMD spent</label><input id="lo_earn" type="number" min="1"></div>
@@ -728,7 +764,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
           </div>
           <button class="btn btn-primary btn-sm" id="loSave">Save loyalty settings</button>
         </div>
-        <div class="panel">
+        <div data-subpane="coupons" class="panel">
           <h3>Coupons &amp; discount codes</h3>
           <div class="grid2" style="margin-bottom:10px">
             <div class="field"><label>Code</label><input id="cp_code" placeholder="e.g. EID10" style="text-transform:uppercase"></div>
@@ -744,7 +780,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
             <tbody id="cpRows"></tbody>
           </table></div>
         </div>
-        <div class="panel">
+        <div data-subpane="banners" class="panel">
           <h3>Homepage banners</h3>
           <p style="color:var(--muted);font-size:.85rem;margin-bottom:12px">Wide promo images shown under the hero. Link them to a product (#product=5), a category, or the shop.</p>
           <div style="text-align:center;margin-bottom:12px">
@@ -793,8 +829,9 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
 
       <section class="view" id="view-products">
         <div class="page-head"><div><h2>Products</h2><p>Add, edit and manage everything customers see</p></div><button class="btn btn-gold" id="addProd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px"><path d="M12 5v14M5 12h14"/></svg>Add Product</button></div>
-        <div class="toolbar"><input class="grow" id="prodSearch" placeholder="Search name, SKU or barcode…"><select id="prodCatFilter"><option value="">All categories</option></select><select id="prodStockFilter"><option value="">All products</option><option value="deals">⚡ Flash deals</option><option value="low">Low / out of stock</option><option value="new">New arrivals</option><option value="best">Best sellers</option></select></div>
-        <div class="panel" id="restorePanel" style="margin-bottom:16px">
+        <nav class="subtabs" data-subtabs="products"><button type="button" data-sub="list">All products</button><button type="button" data-sub="photos">Photo tools</button></nav>
+        <div data-subpane="list" class="toolbar"><input class="grow" id="prodSearch" placeholder="Search name, SKU or barcode…"><select id="prodCatFilter"><option value="">All categories</option></select><select id="prodStockFilter"><option value="">All products</option><option value="deals">⚡ Flash deals</option><option value="low">Low / out of stock</option><option value="new">New arrivals</option><option value="best">Best sellers</option></select></div>
+        <div data-subpane="photos" class="panel" id="restorePanel" style="margin-bottom:16px">
           <h3>Put the original photos back</h3>
           <p style="color:var(--muted);font-size:.86rem;margin-bottom:12px">Shrinking a photo never deleted the one it replaced. This finds those originals, works out which product each belongs to by comparing the pictures, and puts them back exactly as they were. Nothing is deleted either way, and no price or stock is touched.</p>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -804,7 +841,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
           </div>
         </div>
 
-        <div class="panel" id="photoPanel" style="margin-bottom:16px">
+        <div data-subpane="photos" class="panel" id="photoPanel" style="margin-bottom:16px">
           <h3>Photo size</h3>
           <p style="color:var(--muted);font-size:.86rem;margin-bottom:12px">New photos are shrunk automatically when you upload them. Use this once to shrink the photos that were already here — the pictures stay the same, they just become much lighter, so the shop opens faster on phone data. Nothing is deleted and no price or stock is touched.</p>
           <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
@@ -813,7 +850,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
             <span id="optNote" style="color:var(--muted);font-size:.86rem"></span>
           </div>
         </div>
-        <div class="tbl-wrap"><table>
+        <div data-subpane="list" class="tbl-wrap"><table>
           <thead><tr><th>Product</th><th class="hide-sm">SKU</th><th class="hide-sm">Category</th><th>Price</th><th class="hide-sm">Cost</th><th>Stock</th><th class="hide-sm">Status</th><th></th></tr></thead>
           <tbody id="prodRows"></tbody>
         </table></div>
@@ -855,7 +892,8 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
       <section class="view" id="view-inventory">
         <div class="page-head"><div><h2>Inventory</h2><p>Live stock levels, adjustments and the full movement history</p></div><button class="btn btn-outline btn-sm" id="invRefresh">Refresh</button></div>
         <div class="stat-grid" id="invStats"></div>
-        <div class="panel">
+        <nav class="subtabs" data-subtabs="inventory"><button type="button" data-sub="history">Stock history</button><button type="button" data-sub="adjust">Correct stock</button></nav>
+        <div data-subpane="adjust" class="panel">
           <h3>Adjust stock</h3>
           <p style="color:var(--muted);font-size:.85rem;margin-bottom:12px">Scan a barcode/QR or search a product, then record a recount, damage, expiry or return. Every change is logged.</p>
           <div class="grid2">
@@ -868,7 +906,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
           </div>
           <button class="btn btn-primary" id="adjApply">Apply adjustment</button>
         </div>
-        <div class="panel">
+        <div data-subpane="history" class="panel">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
             <h3 style="margin:0">Stock movement history</h3>
             <div style="display:flex;gap:8px">
@@ -943,11 +981,12 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
       <section class="view" id="view-saleshistory">
         <div class="page-head"><div><h2>Sales History</h2><p>Everything you sold — at the counter and online — with the day's totals across both</p></div><button class="btn btn-outline" id="shExport"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:17px;height:17px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Export CSV</button></div>
         <div class="stat-grid" id="shStats"></div>
+        <nav class="subtabs" data-subtabs="saleshistory"><button type="button" data-sub="shop">In the shop</button><button type="button" data-sub="online">Online</button></nav>
         <div class="toolbar">
           <input class="grow" id="shSearch" placeholder="Search product, sale # or seller…">
           <select id="shSeller"><option value="">All sellers</option></select>
         </div>
-        <div class="panel">
+        <div data-subpane="shop" class="panel">
           <h3 style="margin-bottom:4px">In-shop sales <span class="tag green" id="shCountShop">0</span></h3>
           <p style="color:var(--muted);font-size:.85rem;margin-bottom:12px">Sold at the counter. Counted on the day they were rung up.</p>
           <div class="tbl-wrap"><table>
@@ -956,7 +995,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
           </table></div>
         </div>
 
-        <div class="panel">
+        <div data-subpane="online" class="panel">
           <h3 style="margin-bottom:4px">Online sales <span class="tag green" id="shCountOnline">0</span></h3>
           <p style="color:var(--muted);font-size:.85rem;margin-bottom:12px">Orders from the website, counted on the day they were <b>delivered</b> — an order placed Monday and handed over Wednesday belongs to Wednesday's takings. Orders not yet delivered are in Orders, not here.</p>
           <div class="tbl-wrap"><table>
@@ -972,7 +1011,8 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
         <div class="page-head"><div><h2>Investors</h2><p>Investor-funded stock — profit shared automatically as sales happen (50/50 by default, on profit only)</p></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" id="ivAddBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>Add investor</button><button class="btn btn-outline btn-sm" id="ivCsv">⬇ CSV report</button><button class="btn btn-outline btn-sm" id="ivRefresh">Refresh</button></div></div>
         <div class="stat-grid" id="ivStats"></div>
-        <div class="panel">
+        <nav class="subtabs" data-subtabs="investors"><button type="button" data-sub="balances">Investors &amp; balances</button><button type="button" data-sub="investments">Investments</button><button type="button" data-sub="new">New investment</button><button type="button" data-sub="payout">Payouts</button></nav>
+        <div data-subpane="new" class="panel">
           <h3 style="margin-bottom:4px">Create investment</h3>
           <p class="hint" style="margin-bottom:14px">Pick the investor and one product, then <b>Save</b>. It's added to the table below and the form stays ready for the next product — so building up an investor across several products is just save, save, save.</p>
           <div class="inv-form-grid">
@@ -990,7 +1030,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
             <span class="hint" id="in_hint">💡 Two investors on the same product? Just save another investment for the other investor with that same product — profit splits between them automatically.</span>
           </div>
         </div>
-        <div class="panel">
+        <div data-subpane="balances" class="panel">
           <h3 style="margin-bottom:12px">Investors &amp; balances</h3>
           <div class="toolbar"><input class="grow" id="ivSearch" placeholder="Search investor by name or phone…">
             <select id="ivOwedFilter"><option value="">All investors</option><option value="owed">Owed money only</option><option value="clear">Nothing owed</option></select></div>
@@ -999,7 +1039,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
             <tbody id="ivRows"></tbody>
           </table></div>
         </div>
-        <div class="panel">
+        <div data-subpane="payout" class="panel">
           <h3 style="margin-bottom:4px">Record a payout / withdrawal</h3>
           <p style="color:var(--muted);font-size:.86rem;margin-bottom:14px">Paying an investor part of their profit — mid-month or at settlement. Pick them and the amount owed fills in; change it for a part payment.</p>
           <div class="grid4">
@@ -1013,7 +1053,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
           <button class="btn btn-gold" id="qp_add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:17px;height:17px"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>Record payout</button>
         </div>
 
-        <div class="panel">
+        <div data-subpane="investments" class="panel">
           <h3 style="margin-bottom:12px">Investments</h3>
           <div class="toolbar"><input class="grow" id="inSearch" placeholder="Search investor or product…">
             <select id="inFilter"><option value="">All</option><option value="active">Active</option><option value="completed">Completed</option><option value="settled">Settled</option><option value="cancelled">Cancelled</option></select></div>
@@ -1028,7 +1068,8 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
       <section class="view" id="view-loans">
         <div class="page-head"><div><h2>Loans</h2><p>Cash or goods on credit — what people owe the store, and what the store owes</p></div><button class="btn btn-outline btn-sm" id="loanRefresh">Refresh</button></div>
         <div class="stat-grid" id="loanStats"></div>
-        <div class="panel" style="margin-bottom:16px">
+        <nav class="subtabs" data-subtabs="loans"><button type="button" data-sub="list">All loans</button><button type="button" data-sub="add">Record a loan</button></nav>
+        <div data-subpane="add" class="panel" style="margin-bottom:16px">
           <h3 style="margin-bottom:12px">Record a loan</h3>
           <div class="grid2">
             <div class="field"><label>Who owes whom?</label><select id="ln_dir">
@@ -1047,10 +1088,10 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
           </div>
           <button class="btn btn-primary" id="ln_add">Record loan</button>
         </div>
-        <div class="toolbar"><input class="grow" id="loanSearch" placeholder="Search name or phone…">
+        <div data-subpane="list" class="toolbar"><input class="grow" id="loanSearch" placeholder="Search name or phone…">
           <select id="loanFilter"><option value="">All loans</option><option value="active">Active</option><option value="overdue">⚠ Overdue</option><option value="settled">Settled</option></select></div>
-        <div id="loanMerge"></div>
-        <div class="tbl-wrap"><table>
+        <div data-subpane="list" id="loanMerge"></div>
+        <div data-subpane="list" class="tbl-wrap"><table>
           <thead><tr><th>Who</th><th>What</th><th>Amount</th><th class="hide-sm">Taken</th><th>Due</th><th>Status</th><th></th></tr></thead>
           <tbody id="loanRows"></tbody>
         </table></div>
@@ -1058,18 +1099,23 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
 
       <section class="view" id="view-expenses">
         <div class="page-head"><div><h2>Expenses</h2><p>Track money going out so you can see real profit</p></div></div>
-        <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="stat alert"><div class="lbl">Total expenses</div><div class="num" id="expTotal">D0</div></div></div>
-        <form class="panel" id="expenseForm">
+        <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="stat alert"><div class="lbl">Total expenses</div><div class="num" id="expTotal">D0</div></div>
+          <div class="stat alert"><div class="lbl">Ads this month</div><div class="num" id="expAdsMonth">D0</div></div>
+          <div class="stat"><div class="lbl">Profit before ads (this month)</div><div class="num" id="expBeforeAds">D0</div></div>
+          <div class="stat profit" id="expAfterAdsBox"><div class="lbl">Profit after ads (this month)</div><div class="num" id="expAfterAds">D0</div><div class="sub" id="expAdNote" style="font-size:.78rem;color:var(--muted);margin-top:4px"></div></div></div>
+        <nav class="subtabs" data-subtabs="expenses"><button type="button" data-sub="list">All expenses</button><button type="button" data-sub="add">Add an expense</button></nav>
+        <form data-subpane="add" class="panel" id="expenseForm">
           <h3>Add an expense</h3>
           <div class="grid2">
             <div class="field"><label>Date</label><input id="ex_date" type="date"></div>
-            <div class="field"><label>Category</label><input id="ex_cat" placeholder="e.g. Rent, Stock, Transport" list="exCats"><datalist id="exCats"><option>Rent</option><option>Stock purchase</option><option>Transport</option><option>Salaries</option><option>Utilities</option><option>Marketing</option><option>Other</option></datalist></div>
+            <div class="field"><label>Category</label><input id="ex_cat" placeholder="e.g. Rent, Stock, Transport" list="exCats"><datalist id="exCats"><option>Advertising</option><option>Rent</option><option>Stock purchase</option><option>Transport</option><option>Salaries</option><option>Utilities</option><option>Other</option></datalist></div>
+            <div class="field" id="ex_platWrap" style="display:none"><label>Where was the ad?</label><select id="ex_plat"><option value="">— choose —</option><option>Facebook &amp; Instagram</option><option>TikTok</option><option>Google</option><option>WhatsApp</option><option>Snapchat</option><option>Radio / TV</option><option>Posters &amp; flyers</option><option>Influencer</option><option>Other</option></select></div>
             <div class="field"><label>Amount (GMD)</label><input id="ex_amount" type="number" min="0" step="1"></div>
             <div class="field"><label>Description</label><input id="ex_desc" placeholder="What was it for?"></div>
           </div>
           <button type="submit" class="btn btn-primary">Add expense</button>
         </form>
-        <div class="tbl-wrap"><table>
+        <div data-subpane="list" class="tbl-wrap"><table>
           <thead><tr><th>Date</th><th>Category</th><th class="hide-sm">Description</th><th>Amount</th><th></th></tr></thead>
           <tbody id="expRows"></tbody>
         </table></div>
@@ -1087,11 +1133,12 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
 
       <section class="view" id="view-users">
         <div class="page-head"><div><h2>Users &amp; Roles</h2><p>Create staff accounts and choose what each person can manage</p></div><button class="btn btn-gold" id="addUser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px"><path d="M12 5v14M5 12h14"/></svg>Add User</button></div>
-        <div class="tbl-wrap"><table>
+        <nav class="subtabs" data-subtabs="users"><button type="button" data-sub="staff">Staff</button><button type="button" data-sub="activity">Recent activity</button></nav>
+        <div data-subpane="staff" class="tbl-wrap"><table>
           <thead><tr><th>User</th><th class="hide-sm">Role</th><th>Can manage</th><th>Status</th><th></th></tr></thead>
           <tbody id="userRows"></tbody>
         </table></div>
-        <div class="panel" style="margin-top:18px"><h3>Recent activity</h3>
+        <div data-subpane="activity" class="panel" style="margin-top:18px"><h3>Recent activity</h3>
           <p style="color:var(--muted);font-size:.85rem;margin-bottom:12px">Sign-ins and important changes, newest first.</p>
           <div class="tbl-wrap"><table>
             <thead><tr><th>When</th><th>Who</th><th>Action</th><th class="hide-sm">Detail</th></tr></thead>
@@ -1880,6 +1927,11 @@ async function enterApp(){
     const ov=$('.navbtn[data-view="overview"]'); if(ov)ov.style.display='none';
     const dv=$('.navbtn[data-view="deliveries"]'); if(dv)dv.click();
   }
+  refreshSections();refreshSecPills();
+  // Back where they were: the page in the address bar, or the last page opened on this device.
+  {const h=location.hash.slice(1);let last=null;try{last=localStorage.getItem('jt_view');}catch(e){}
+   if(!(h&&openView(h))&&!courierOnly&&last&&last!=='overview')openView(last);
+   if(location.hash.slice(1).split('/')[0]!==($('#secTabs .navbtn.active')||{dataset:{}}).dataset.view)history.replaceState(null,'','#'+(($('#secTabs .navbtn.active')||{dataset:{}}).dataset.view||'overview'));}
   startPulse();
   if(can('chat')){loadChats();connectChatStream();}
   if($('#chatOnlineSel')&&!can('settings'))$('#chatOnlineSel').style.display='none';
@@ -2702,6 +2754,79 @@ $$('.navbtn[data-view]').forEach(b=>b.onclick=()=>{
   if(b.dataset.view==='loans'){if(typeof loadLoans==='function')loadLoans();if($('#ln_taken')&&!$('#ln_taken').value)$('#ln_taken').value=new Date().toISOString().slice(0,10);if($('#ln_kind').value==='product')fillLoanProducts();}
   if(b.dataset.view==='investors'){if(typeof loadInvestors==='function')loadInvestors();if($('#in_date')&&!$('#in_date').value)$('#in_date').value=new Date().toISOString().slice(0,10);}
 });
+/* ---------- Sections ----------
+   The sidebar lists sections; each section's pages are the tabs in #secTabs (the same .navbtn
+   buttons as before, so every click handler, data-view and data-perm still works). The tab last
+   opened in each section is remembered on this device, and the address bar (#view) keeps the
+   place on Back and refresh. */
+const SECTIONS={overview:['overview'],sales:['orders','recordsale','saleshistory','deliveries'],
+  stock:['products','inventory','categories','purchasing','suppliers'],customers:['customers','chat','whatsapp','reviews','faqs'],
+  money:['reports','expenses','loans','investors'],growth:['marketing','resellers'],admin:['settings','users']};
+const secOf=v=>Object.keys(SECTIONS).find(k=>SECTIONS[k].includes(v))||'overview';
+const tabBtn=v=>$('#secTabs .navbtn[data-view="'+v+'"]');
+const tabAllowed=v=>{const b=tabBtn(v);return !!b&&b.style.display!=='none';};
+let SEC_RESTORING=false;
+function applySection(view){
+  const sec=secOf(view);
+  $$('#secTabs .navbtn[data-view]').forEach(b=>b.classList.toggle('off-sec',secOf(b.dataset.view)!==sec));
+  $('#secTabs').classList.toggle('solo',SECTIONS[sec].filter(tabAllowed).length<2);
+  $$('.secbtn').forEach(b=>b.classList.toggle('active',b.dataset.sec===sec));
+  const b=tabBtn(view),nav=$('#secTabs');   // slide the tab row (never the page) so the chosen tab is in view
+  if(b&&nav&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=Math.max(0,b.offsetLeft-(nav.clientWidth-b.offsetWidth)/2);
+}
+/* Sub-tabs inside a page (.subtabs[data-subtabs=view] + [data-subpane] parts). Parts without
+   data-subpane (title, totals) always show. The last sub-tab is remembered per page. */
+const subAllowed=b=>{if(!b.dataset.subPerm)return true;try{return can(b.dataset.subPerm);}catch(e){return false;}};
+function setSub(view,key,push){
+  const nav=$('.subtabs[data-subtabs="'+view+'"]');if(!nav)return;
+  const all=[...nav.querySelectorAll('[data-sub]')],ok=all.filter(subAllowed);
+  all.forEach(b=>b.style.display=subAllowed(b)?'':'none');
+  if(!ok.some(b=>b.dataset.sub===key))key=ok.length?ok[0].dataset.sub:'';
+  nav.style.display=ok.length<2?'none':'';
+  all.forEach(b=>{const on=b.dataset.sub===key;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on?'true':'false');});
+  $$('#view-'+view+' [data-subpane]').forEach(el=>el.classList.toggle('sub-off',el.dataset.subpane!==key));
+  try{localStorage.setItem('jt_sub_'+view,key);}catch(e){}
+  if(push&&location.hash!=='#'+view+'/'+key)history.pushState(null,'','#'+view+'/'+key);
+}
+const savedSub=v=>{try{return localStorage.getItem('jt_sub_'+v)||'';}catch(e){return '';}};
+$$('.subtabs[data-subtabs]').forEach(nav=>{
+  nav.querySelectorAll('[data-sub]').forEach(b=>b.onclick=()=>setSub(nav.dataset.subtabs,b.dataset.sub,true));
+  setSub(nav.dataset.subtabs,savedSub(nav.dataset.subtabs));
+});
+$$('#secTabs .navbtn[data-view]').forEach(b=>b.addEventListener('click',()=>{
+  const v=b.dataset.view;
+  applySection(v);setSub(v,savedSub(v));
+  try{localStorage.setItem('jt_tab_'+secOf(v),v);localStorage.setItem('jt_view',v);}catch(e){}
+  // the address names the sub-tab too (#loans/list), so Back from "Record a loan" returns to the list
+  const on=$('.subtabs[data-subtabs="'+v+'"] [data-sub].on'),h='#'+v+(on?'/'+on.dataset.sub:'');
+  if(!SEC_RESTORING&&location.hash!==h)history.pushState(null,'',h);
+}));
+$$('.secbtn').forEach(sb=>sb.onclick=()=>{
+  const views=SECTIONS[sb.dataset.sec].filter(tabAllowed);
+  let v=null;try{v=localStorage.getItem('jt_tab_'+sb.dataset.sec);}catch(e){}
+  if(!views.includes(v))v=views[0];
+  const b=v&&tabBtn(v);if(b)b.click();
+  closeSidebar();
+});
+// Open a page (and optionally its sub-tab) from an address like "loans" or "loans/add".
+function openView(h){const [v,sub]=String(h||'').split('/');const b=tabBtn(v);if(!b||!tabAllowed(v))return false;
+  SEC_RESTORING=true;try{b.click();if(sub)setSub(v,sub);}finally{SEC_RESTORING=false;}return true;}
+// A section whose pages are all hidden for this person disappears; the section badge adds up its tabs' badges.
+function refreshSections(){
+  $$('.secbtn').forEach(b=>{b.style.display=SECTIONS[b.dataset.sec].some(tabAllowed)?'flex':'none';});
+  const cur=$('#secTabs .navbtn.active');applySection(cur?cur.dataset.view:'overview');
+}
+function refreshSecPills(){
+  $$('.secbtn').forEach(sb=>{
+    let n=0,dot=false;
+    SECTIONS[sb.dataset.sec].forEach(v=>{const p=tabBtn(v)&&tabBtn(v).querySelector('.pill');
+      if(p&&p.style.display!=='none'&&tabAllowed(v)){const k=parseInt(p.textContent,10);if(k>0)n+=k;else dot=true;}});
+    const pill=sb.querySelector('.sec-pill');pill.textContent=n>0?String(n):'●';pill.style.display=(n>0||dot)?'':'none';
+  });
+}
+new MutationObserver(refreshSecPills).observe($('#secTabs'),{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style']});
+addEventListener('popstate',()=>{const v=location.hash.slice(1);if(v)openView(v);});
+applySection('overview');
 function openSidebar(){$('#sidebar').classList.add('open');$('#sbOverlay').classList.add('on');}
 function closeSidebar(){$('#sidebar').classList.remove('open');$('#sbOverlay').classList.remove('on');}
 $('#hamb').onclick=()=>$('#sidebar').classList.contains('open')?closeSidebar():openSidebar();
@@ -2855,7 +2980,7 @@ async function runReport(){
     const t=REP.totals||{};
     let cards='';
     if(type==='sales')cards=statCard('Orders',t.orders,'inbox')+statCard('Revenue',money(t.revenue),'cash');
-    else if(type==='pl')cards=statCard('Goods sold',money(REP.goods),'cash')+statCard('Delivery charged',money(REP.delivery),'truck')+statCard('Total takings',money(REP.revenue),'cash')+statCard('Cost of goods',money(REP.cogs),'box')+statCard('Gross profit',money(REP.grossProfit),'coins','profit')+statCard('Expenses',money(REP.expenses),'cash','alert')+statCard('Net profit',money(REP.netProfit),'coins',REP.netProfit<0?'alert':'profit');
+    else if(type==='pl')cards=statCard('Goods sold',money(REP.goods),'cash')+statCard('Delivery charged',money(REP.delivery),'truck')+statCard('Total takings',money(REP.revenue),'cash')+statCard('Cost of goods',money(REP.cogs),'box')+statCard('Gross profit',money(REP.grossProfit),'coins','profit')+statCard('Profit before ads',money(REP.profitBeforeAds),'coins',REP.profitBeforeAds<0?'alert':'profit')+statCard('Advertising',money(REP.adSpend||0),'cash','alert')+statCard('Expenses (all, ads included)',money(REP.expenses),'cash','alert')+statCard('Net profit (after ads)',money(REP.netProfit),'coins',REP.netProfit<0?'alert':'profit')+(REP.adSpend>0?statCard('Goods sold per D1 of ads','D'+REP.salesPerAdDalasi,'cash'):'');
     else if(type==='payments')cards=statCard('Orders',t.orders,'inbox')+statCard('Revenue',money(t.revenue),'cash');
     else if(type==='customers')cards=statCard('Customers',t.customers,'cart')+statCard('Total spent',money(t.spent),'cash');
     else if(type==='expenses')cards=statCard('Entries',t.count,'box')+statCard('Total',money(t.amount),'cash','alert');
@@ -2864,7 +2989,8 @@ async function runReport(){
     $('#repSummary').innerHTML=cards;
     if(type==='pl'){
       $('#repHead').innerHTML='<tr><th>Expense category</th><th>Amount</th></tr>';
-      $('#repRows').innerHTML=(REP.expRows||[]).map(rw=>`<tr><td>${esc(rw.category)}</td><td><b>${money(rw.amount)}</b></td></tr>`).join('')||'<tr><td colspan="2" style="text-align:center;color:var(--muted);padding:22px">No expenses in this period.</td></tr>';
+      $('#repRows').innerHTML=((REP.expRows||[]).map(rw=>`<tr><td>${esc(rw.category)}</td><td><b>${money(rw.amount)}</b></td></tr>`).join('')||'<tr><td colspan="2" style="text-align:center;color:var(--muted);padding:22px">No expenses in this period.</td></tr>')
+        +((REP.adRows||[]).length?`<tr><th colspan="2" style="padding-top:18px">Advertising, by platform</th></tr>`+REP.adRows.map(rw=>`<tr><td>📣 ${esc(rw.platform)}</td><td><b>${money(rw.amount)}</b></td></tr>`).join(''):'');
       return;
     }
     const cols=REP_COLS[type]||[];
@@ -2886,7 +3012,7 @@ if($('#repRun')){
     if(!REP){toast('Run a report first');return;}
     const type=REP.__type;
     let csv='';
-    if(type==='pl'){csv='Metric,Amount\nGoods sold,'+REP.goods+'\nDelivery charged,'+REP.delivery+'\nTotal takings,'+REP.revenue+'\nCOGS,'+REP.cogs+'\nGross profit,'+REP.grossProfit+'\nExpenses,'+REP.expenses+'\nNet profit,'+REP.netProfit+'\n\nExpense category,Amount\n'+(REP.expRows||[]).map(rw=>JSON.stringify(rw.category)+','+rw.amount).join('\n');}
+    if(type==='pl'){csv='Metric,Amount\nGoods sold,'+REP.goods+'\nDelivery charged,'+REP.delivery+'\nTotal takings,'+REP.revenue+'\nCOGS,'+REP.cogs+'\nGross profit,'+REP.grossProfit+'\nProfit before ads,'+REP.profitBeforeAds+'\nAdvertising,'+(REP.adSpend||0)+'\nExpenses (all),'+REP.expenses+'\nNet profit (after ads),'+REP.netProfit+'\n\nExpense category,Amount\n'+(REP.expRows||[]).map(rw=>JSON.stringify(rw.category)+','+rw.amount).join('\n');}
     else{const cols=REP_COLS[type]||[];csv=cols.map(c=>c[1]).join(',')+'\n'+(REP.rows||[]).map(rw=>cols.map(c=>{const v=rw[c[0]];return typeof v==='string'?JSON.stringify(v):(v==null?'':v);}).join(',')).join('\n');}
     const aEl=document.createElement('a');aEl.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);aEl.download=type+'-report.csv';aEl.click();
     toast('Report downloaded');
@@ -4807,14 +4933,21 @@ function stopScanner(){
 }
 
 /* ---------- Expenses ---------- */
-async function loadExpenses(){const d=await api('/admin/expenses');EXPENSES=d.expenses;$('#expTotal').textContent=money(d.total);renderExpenses();}
+const isAdCat=c=>/^(advertising|ads|advert|adverts|marketing)$/i.test(String(c||'').trim());
+async function loadExpenses(){const d=await api('/admin/expenses');EXPENSES=d.expenses;$('#expTotal').textContent=money(d.total);
+  const m=d.month||{};$('#expAdsMonth').textContent=money(m.ads||0);$('#expBeforeAds').textContent=money(m.profitBeforeAds||0);$('#expAfterAds').textContent=money(m.profitAfterAds||0);
+  $('#expAfterAdsBox').className='stat '+((m.profitAfterAds||0)<0?'alert':'profit');
+  $('#expAdNote').textContent=m.ads>0?(m.profitAfterAds<0?'The ads cost more than the shop made this month':`Every D1 on ads: D${m.salesPerAdDalasi} of goods sold`):'No ads logged this month';
+  renderExpenses();}
+$('#ex_cat').addEventListener('input',()=>{$('#ex_platWrap').style.display=isAdCat($('#ex_cat').value)?'':'none';});
 function renderExpenses(){
-  $('#expRows').innerHTML=EXPENSES.map(x=>`<tr><td>${x.spent_on}</td><td><span class="tag gold">${esc(x.category)}</span></td><td class="hide-sm" style="color:var(--muted)">${esc(x.description||'')}</td><td><b>${money(x.amount)}</b></td><td><div class="row-actions"><button class="btn btn-danger btn-sm" data-exp-del="${x.id}">Delete</button></div></td></tr>`).join('')||`<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:30px">No expenses logged yet.</td></tr>`;
+  $('#expRows').innerHTML=EXPENSES.map(x=>`<tr><td>${x.spent_on}</td><td><span class="tag gold">${esc(x.category)}${x.ad_platform?' · '+esc(x.ad_platform):''}</span></td><td class="hide-sm" style="color:var(--muted)">${esc(x.description||'')}</td><td><b>${money(x.amount)}</b></td><td><div class="row-actions"><button class="btn btn-danger btn-sm" data-exp-del="${x.id}">Delete</button></div></td></tr>`).join('')||`<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:30px">No expenses logged yet.</td></tr>`;
 }
 $('#expenseForm').onsubmit=async e=>{
   e.preventDefault();
-  const body={spent_on:$('#ex_date').value||undefined,category:$('#ex_cat').value||'General',description:$('#ex_desc').value,amount:+$('#ex_amount').value};
+  const body={spent_on:$('#ex_date').value||undefined,category:$('#ex_cat').value||'General',description:$('#ex_desc').value,amount:+$('#ex_amount').value,ad_platform:$('#ex_plat').value};
   if(!(body.amount>0)){toast('Enter a valid amount');return;}
+  if(isAdCat(body.category)&&!body.ad_platform){toast('Choose where the ad was');return;}
   try{await api('/admin/expenses',{method:'POST',body:JSON.stringify(body)});toast('Expense added');$('#ex_amount').value='';$('#ex_desc').value='';await loadExpenses();await loadStats();}catch(err){toast(err.message);}
 };
 
@@ -5076,7 +5209,7 @@ document.addEventListener('click',async e=>{
   if(el=x('data-po-cancel')){if(confirm('Cancel this purchase order?')){try{await api('/admin/purchases/'+el.dataset.poCancel,{method:'PATCH',body:JSON.stringify({action:'cancel'})});toast('Cancelled');await loadPurchases();}catch(err){toast(err.message);}}return;}
   if(el=x('data-po-del')){if(confirm('Delete this purchase order?')){try{await api('/admin/purchases/'+el.dataset.poDel,{method:'DELETE'});toast('Deleted');await loadPurchases();}catch(err){toast(err.message);}}return;}
   if(el=x('data-sup-pay')){const sp=SUPPLIERS.find(ss=>ss.id==el.dataset.supPay);if(sp)openPay(sp);return;}
-  if(el=x('data-hist')){const p=PRODUCTS.find(pp=>pp.id==el.dataset.hist);if(p){const nb=$('.navbtn[data-view="inventory"]');if(nb)nb.click();const f=$('#ledgerFilter');if(f){f.value=p.en.name;renderLedger();}}return;}
+  if(el=x('data-hist')){const p=PRODUCTS.find(pp=>pp.id==el.dataset.hist);if(p){const nb=$('.navbtn[data-view="inventory"]');if(nb)nb.click();setSub('inventory','history');const f=$('#ledgerFilter');if(f){f.value=p.en.name;renderLedger();}}return;}
   if(el=x('data-cust-edit')){const c=CUSTOMERS.find(cc=>cc.id==el.dataset.custEdit);if(c)openCustModal(c);return;}
   if(el=x('data-cp-act')){await api('/admin/coupons/'+el.dataset.cpAct,{method:'PATCH',body:JSON.stringify({is_active:el.checked})});toast('Coupon updated');return;}
   if(el=x('data-cp-del')){if(confirm('Delete this coupon?')){await api('/admin/coupons/'+el.dataset.cpDel,{method:'DELETE'});toast('Deleted');await loadMarketing();}return;}

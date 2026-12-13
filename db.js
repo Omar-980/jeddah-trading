@@ -663,6 +663,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS reseller_payments (
   by_user TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 )`);
+// Advertising spend: which platform an ad expense went to (Facebook, TikTok…). Blank for other expenses.
+if (!columnExists('expenses', 'ad_platform')) db.exec("ALTER TABLE expenses ADD COLUMN ad_platform TEXT DEFAULT ''");
 if (!columnExists('orders', 'reseller_id'))  db.exec('ALTER TABLE orders ADD COLUMN reseller_id INTEGER');
 if (!columnExists('orders', 'reseller_ref')) db.exec("ALTER TABLE orders ADD COLUMN reseller_ref TEXT DEFAULT ''");
 // One order per reseller reference — sending the same order twice returns the first.
@@ -879,6 +881,8 @@ function verifyPassword(pw, stored) {
 }
 
 /* ---------- All permission keys (owner always has every one) ---------- */
+// Which expenses count as advertising: the "Advertising" category (also "Ads" / "Marketing", used before it existed).
+const AD_EXPENSE_SQL = "lower(trim(category)) IN ('advertising','ads','advert','adverts','marketing')";
 const ALL_PERMS = ['products', 'orders', 'sales', 'expenses', 'reviews', 'faqs', 'profit', 'users', 'settings', 'delivery', 'chat'];
 
 /* ---------- Seed the owner user (once) ---------- */
@@ -1377,6 +1381,7 @@ const queries = {
   allCategories:  () => db.prepare('SELECT * FROM categories ORDER BY sort_order ASC').all(),
   allExpenses:    () => db.prepare('SELECT * FROM expenses ORDER BY spent_on DESC, id DESC').all(),
   totalExpenses:  () => db.prepare('SELECT COALESCE(SUM(amount),0) s FROM expenses').get().s,
+  adSpendMonth:   () => db.prepare(`SELECT COALESCE(SUM(amount),0) s FROM expenses WHERE ${AD_EXPENSE_SQL} AND strftime('%Y-%m',spent_on)=strftime('%Y-%m','now')`).get().s,
   // FAQs
   activeFaqs:  () => db.prepare('SELECT * FROM faqs WHERE is_active=1 ORDER BY sort_order ASC, id ASC').all(),
   allFaqs:     () => db.prepare('SELECT * FROM faqs ORDER BY sort_order ASC, id ASC').all(),
@@ -1617,9 +1622,17 @@ const queries = {
       const goods = r2(revenue - delivery);
       const expRows = db.prepare('SELECT category, COALESCE(SUM(amount),0) amount FROM expenses WHERE spent_on BETWEEN ? AND ? GROUP BY category ORDER BY amount DESC').all(F, T);
       const expenses = expRows.reduce((s, r) => s + r.amount, 0);
+      /* Advertising is split out so the owner can see whether the ads pay for themselves:
+         profit before ads, what the ads cost, and profit after them (= net profit). */
+      const adRows = db.prepare(`SELECT COALESCE(NULLIF(ad_platform,''),'Not given') platform, COALESCE(SUM(amount),0) amount
+        FROM expenses WHERE ${AD_EXPENSE_SQL} AND spent_on BETWEEN ? AND ? GROUP BY platform ORDER BY amount DESC`).all(F, T);
+      const adSpend = r2(adRows.reduce((s, r) => s + r.amount, 0));
+      const netProfit = r2(revenue - cogs - expenses);
       return { revenue: r2(revenue), goods, delivery: r2(delivery), cogs: r2(cogs),
-               grossProfit: r2(revenue - cogs), expRows, expenses,
-               netProfit: r2(revenue - cogs - expenses) };
+               grossProfit: r2(revenue - cogs), expRows, expenses, netProfit,
+               adRows, adSpend, profitBeforeAds: r2(netProfit + adSpend),
+               // Goods sold for every D1 spent on ads (all sales, not only those the ads brought in).
+               salesPerAdDalasi: adSpend > 0 ? r2(goods / adSpend) : null };
     }
     if (type === 'purchases') {
       const rows = db.prepare(`SELECT po_number, supplier_name, status, total_cost, created_at, received_at FROM purchase_orders
@@ -1627,7 +1640,7 @@ const queries = {
       return { rows, totals: { count: rows.length, cost: rows.reduce((s, r) => s + r.total_cost, 0) } };
     }
     if (type === 'expenses') {
-      const rows = db.prepare('SELECT spent_on, category, description, amount, created_by FROM expenses WHERE spent_on BETWEEN ? AND ? ORDER BY spent_on DESC, id DESC').all(F, T);
+      const rows = db.prepare(`SELECT spent_on, category || CASE WHEN ad_platform!='' THEN ' · ' || ad_platform ELSE '' END category, description, amount, created_by FROM expenses WHERE spent_on BETWEEN ? AND ? ORDER BY spent_on DESC, id DESC`).all(F, T);
       return { rows, totals: { count: rows.length, amount: rows.reduce((s, r) => s + r.amount, 0) } };
     }
     if (type === 'customers') {

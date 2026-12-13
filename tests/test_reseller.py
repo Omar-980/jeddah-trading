@@ -193,7 +193,7 @@ try:
         st = pg.inner_text(f"#rsMore{rs['id']}")
         chk("Statement lists its orders and payment", "SK-1001" in st and "they owe" in st.lower(), st[:120].replace("\n", " | "))
         pg.screenshot(path=SHOT + "/reseller_page.png", full_page=False)
-        pg.fill("#rs_name", "Test Shop"); pg.fill("#rs_pct", "15"); pg.click("#rs_add"); pg.wait_for_timeout(1000)
+        pg.click("[data-subtabs=resellers] [data-sub=add]"); pg.fill("#rs_name", "Test Shop"); pg.fill("#rs_pct", "15"); pg.click("#rs_add"); pg.wait_for_timeout(1000)
         chk("adding one shows the key to hand over, once", pg.is_visible("#rsKeys") and pg.input_value("#rsk_key").startswith("jtr_"))
         pg.screenshot(path=SHOT + "/reseller_keys.png")
         pg.evaluate("document.querySelector('.navbtn[data-view=orders]').click()"); pg.wait_for_timeout(1000)
