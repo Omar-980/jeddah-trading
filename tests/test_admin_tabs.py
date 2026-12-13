@@ -99,6 +99,20 @@ try:
         chk("phone: no page or sub-tab scrolls sideways", not bad, bad)
         h = pg.evaluate("Math.min(...[...document.querySelectorAll('#secTabs .navbtn')].filter(b=>b.offsetParent).map(b=>b.getBoundingClientRect().height))")
         chk("phone: tabs are at least 44px tall", h >= 44, h)
+        ctx.close()
+
+        # laptops and tablets: no page is wider than the screen, and no table is cut off at the edge
+        for W in (1366, 1100, 900):
+            ctx = br.new_context(viewport={"width": W, "height": 800}); pg = ctx.new_page()
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            login(pg, "owner", "jeddah2026")
+            bad = pg.evaluate("""async()=>{const bad=[];for(const b of document.querySelectorAll('#secTabs .navbtn[data-view]')){b.click();await new Promise(r=>setTimeout(r,250));
+              const subs=[...document.querySelectorAll('.subtabs[data-subtabs="'+b.dataset.view+'"] [data-sub]')].filter(s=>s.style.display!=='none');
+              for(const s of (subs.length?subs:[null])){if(s){s.click();await new Promise(r=>setTimeout(r,150));}
+                const cut=[...document.querySelectorAll('#view-'+b.dataset.view+' .tbl-wrap:not(.too-wide) table')].filter(t=>t.offsetParent&&t.getBoundingClientRect().width>t.parentElement.getBoundingClientRect().width+2);
+                if(document.documentElement.scrollWidth>innerWidth+1||cut.length)bad.push(b.dataset.view+(s?'/'+s.dataset.sub:''));}}return bad}""")
+            chk(f"{W}px: every page fits the screen, no table cut off", not bad, bad)
+            ctx.close()
         chk("no page errors", not errs, errs[:3])
         br.close()
 finally:
