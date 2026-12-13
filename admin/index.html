@@ -135,6 +135,10 @@ a{color:inherit}
 .sb-user{font-size:.78rem;color:rgba(255,255,255,.6);padding:4px 10px 10px}
 .sb-user b{color:#fff;display:block;font-size:.9rem}
 .main{padding:26px 30px;overflow-x:clip}
+/* The page is never wider than the screen: the content column may shrink, and so may the
+   two halves of Record a sale. Wide tables fit by wrapping (below) or become cards. */
+.app.on>div,.main{min-width:0}
+.pos-grid>*{min-width:0}
 .page-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:22px;flex-wrap:wrap}
 .page-head h2{font-family:'Playfair Display',serif;font-size:1.7rem;color:var(--green-800)}
 .page-head p{color:var(--muted);font-size:.9rem;margin-top:2px}
@@ -222,6 +226,8 @@ tr:hover td{background:#fcfaf3}
 .tag.blue{background:#e6effb;color:#1d4ed8}
 .stock-pill{font-weight:600;font-size:.85rem;white-space:nowrap}
 .tbl-wrap td .tag{white-space:nowrap}
+@media(max-width:1280px){.tbl-wrap td .tag,.stock-pill{white-space:normal}.tbl-wrap .row-actions{flex-wrap:wrap;gap:4px}.tbl-wrap .row-actions .btn-sm{padding-left:9px;padding-right:9px}
+  .tbl-wrap th,.tbl-wrap td{padding-left:10px;padding-right:10px}}
 .stock-pill.in{color:var(--success)}.stock-pill.low{color:#d98012}.stock-pill.out{color:#9aa39c}
 .row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
@@ -509,7 +515,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
 }
 /* Small phones: each table row becomes a card — the column name beside each value — so the
    whole row is readable without sliding anything sideways. (Labels are added by labelTables.) */
-@media(max-width:600px){
+@media(max-width:1024px){
   .tbl-wrap{overflow:visible;background:none;border:0;border-radius:0}
   .tbl-wrap table{min-width:0}
   .tbl-wrap thead{display:none}
@@ -521,12 +527,18 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
   .tbl-wrap tbody td:first-child::before,.tbl-wrap tbody td[data-label=""]::before{display:none}
   .tbl-wrap tbody td[colspan]{display:block;text-align:center}
   .tbl-wrap .row-actions{flex-wrap:wrap}
+}
+@media(max-width:600px){
   /* summary boxes two to a row, so the list itself starts near the top of the screen */
   .stat-grid{grid-template-columns:1fr 1fr!important;gap:10px;margin-bottom:16px}
   .stat{padding:12px 14px}
   .stat .lbl{font-size:.74rem;margin-bottom:4px}
   .stat .num{font-size:1.3rem}
 }
+/* Last resort: a table that still can't fit slides sideways in its own frame (marked by
+   labelTables) rather than being cut off. Its header row then stays with the table. */
+.tbl-wrap.too-wide{overflow-x:auto}
+.tbl-wrap.too-wide thead th{position:static}
 </style>
 </head>
 <body>
@@ -2785,8 +2797,11 @@ function labelTables(){
     const hs=[...t.querySelectorAll('thead th')].map(th=>th.textContent.trim());
     t.querySelectorAll('tbody tr').forEach(tr=>{let i=0;[...tr.children].forEach(td=>{
       if(!td.hasAttribute('data-label'))td.setAttribute('data-label',td.colSpan>1?'':(hs[i]||''));i+=td.colSpan||1;});});
+    const w=t.closest('.tbl-wrap');
+    if(w&&w.offsetParent){w.classList.remove('too-wide');if(t.scrollWidth>w.clientWidth+2)w.classList.add('too-wide');}
   });
 }
+addEventListener('resize',()=>{clearTimeout(window.__fitT);window.__fitT=setTimeout(labelTables,150);});
 let LABEL_PENDING=false;
 new MutationObserver(()=>{if(LABEL_PENDING)return;LABEL_PENDING=true;requestAnimationFrame(()=>{LABEL_PENDING=false;labelTables();});})
   .observe(document.body,{childList:true,subtree:true});
@@ -2809,6 +2824,7 @@ function applySection(view){
   $$('.secbtn').forEach(b=>b.classList.toggle('active',b.dataset.sec===sec));
   const b=tabBtn(view),nav=$('#secTabs');   // slide the tab row (never the page) so the chosen tab is in view
   if(b&&nav&&nav.scrollWidth>nav.clientWidth)nav.scrollLeft=Math.max(0,b.offsetLeft-(nav.clientWidth-b.offsetWidth)/2);
+  requestAnimationFrame(labelTables);   // tables can only be measured once their page is showing
 }
 /* Sub-tabs inside a page (.subtabs[data-subtabs=view] + [data-subpane] parts). Parts without
    data-subpane (title, totals) always show. The last sub-tab is remembered per page. */
@@ -2823,6 +2839,7 @@ function setSub(view,key,push){
   $$('#view-'+view+' [data-subpane]').forEach(el=>el.classList.toggle('sub-off',el.dataset.subpane!==key));
   try{localStorage.setItem('jt_sub_'+view,key);}catch(e){}
   if(push&&location.hash!=='#'+view+'/'+key)history.pushState(null,'','#'+view+'/'+key);
+  requestAnimationFrame(labelTables);
 }
 const savedSub=v=>{try{return localStorage.getItem('jt_sub_'+v)||'';}catch(e){return '';}};
 $$('.subtabs[data-subtabs]').forEach(nav=>{
