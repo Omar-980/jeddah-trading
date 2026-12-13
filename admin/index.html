@@ -134,7 +134,7 @@ a{color:inherit}
 .sb-foot{margin-top:auto;border-top:1px solid rgba(255,255,255,.12);padding-top:12px;flex-shrink:0}
 .sb-user{font-size:.78rem;color:rgba(255,255,255,.6);padding:4px 10px 10px}
 .sb-user b{color:#fff;display:block;font-size:.9rem}
-.main{padding:26px 30px;overflow-x:hidden}
+.main{padding:26px 30px;overflow-x:clip}
 .page-head{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:22px;flex-wrap:wrap}
 .page-head h2{font-family:'Playfair Display',serif;font-size:1.7rem;color:var(--green-800)}
 .page-head p{color:var(--muted);font-size:.9rem;margin-top:2px}
@@ -201,9 +201,11 @@ a{color:inherit}
 .alert-chip b{color:var(--danger)}
 .alert-chip.out b{color:#9aa39c}
 
-/* A long table scrolls inside its own frame rather than running the page down for a
-   hundred rows, and the header row stays put while it does. */
-.tbl-wrap{background:#fff;border:1px solid var(--border);border-radius:var(--radius);overflow:auto;max-height:72vh}
+/* Tables run down the page itself — no box with its own scrollbar — and the header row
+   stays at the top of the screen while you scroll a long list. */
+.tbl-wrap{background:#fff;border:1px solid var(--border);border-radius:var(--radius);overflow:visible}
+.tbl-wrap thead th:first-child{border-top-left-radius:calc(var(--radius) - 1px)}
+.tbl-wrap thead th:last-child{border-top-right-radius:calc(var(--radius) - 1px)}
 table{width:100%;border-collapse:collapse}
 th{background:var(--green-800);color:#fff;font-size:.78rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;text-align:left;padding:12px 14px}
 .tbl-wrap thead th{position:sticky;top:0;z-index:4}
@@ -218,9 +220,10 @@ tr:hover td{background:#fcfaf3}
 .tag.red{background:rgba(192,57,43,.12);color:var(--danger)}
 .tag.grey{background:#eceae2;color:var(--muted)}
 .tag.blue{background:#e6effb;color:#1d4ed8}
-.stock-pill{font-weight:600;font-size:.85rem}
+.stock-pill{font-weight:600;font-size:.85rem;white-space:nowrap}
+.tbl-wrap td .tag{white-space:nowrap}
 .stock-pill.in{color:var(--success)}.stock-pill.low{color:#d98012}.stock-pill.out{color:#9aa39c}
-.row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}
+.row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
 .toolbar input,.toolbar select{padding:9px 12px;border:1.5px solid var(--border);border-radius:9px;background:#fff}
 .toolbar .grow{flex:1;min-width:160px}
@@ -417,7 +420,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
 .review-card{background:#fff;border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:12px}
 .review-card.pending{border-color:#f4c889;background:#fffdf8}
 .pos-grid{display:grid;grid-template-columns:1.3fr 1fr;gap:18px;align-items:start}
-.pos-products{display:flex;flex-direction:column;gap:8px;max-height:540px;overflow-y:auto}
+.pos-products{display:flex;flex-direction:column;gap:8px}
 .pos-prod{display:flex;align-items:center;gap:11px;padding:9px 11px;border:1px solid var(--border);border-radius:10px;cursor:pointer;transition:border-color .15s,background .15s}
 .pos-prod:hover{border-color:var(--green-600);background:#fcfaf3}
 .pos-prod .thumb{width:40px;height:40px}
@@ -498,9 +501,31 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
      table pushes the whole page sideways instead of scrolling internally. */
   .app.on>div{min-width:0}
   .main{min-width:0}
-  .tbl-wrap{overflow:auto;-webkit-overflow-scrolling:touch;max-height:68vh}
+  /* a phone: a wide table slides sideways in its frame, but never scrolls up and down on its own */
+  .tbl-wrap{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch}
+  .tbl-wrap thead th{position:static}
   .tbl-wrap table{min-width:560px}
   .tbl-wrap th,.tbl-wrap td{white-space:nowrap}
+}
+/* Small phones: each table row becomes a card — the column name beside each value — so the
+   whole row is readable without sliding anything sideways. (Labels are added by labelTables.) */
+@media(max-width:600px){
+  .tbl-wrap{overflow:visible;background:none;border:0;border-radius:0}
+  .tbl-wrap table{min-width:0}
+  .tbl-wrap thead{display:none}
+  .tbl-wrap tbody tr{display:block;background:#fff;border:1px solid var(--border);border-radius:12px;margin-bottom:10px;padding:4px 14px}
+  .tbl-wrap tbody td{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:8px 0;border-bottom:1px dashed var(--border);white-space:normal;text-align:right;background:none!important}
+  .tbl-wrap tbody td:last-child{border-bottom:0}
+  .tbl-wrap tbody td::before{content:attr(data-label);font-size:.7rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;text-align:left;flex-shrink:0}
+  .tbl-wrap tbody td:first-child{justify-content:flex-start;text-align:left;font-weight:600;padding-top:12px}
+  .tbl-wrap tbody td:first-child::before,.tbl-wrap tbody td[data-label=""]::before{display:none}
+  .tbl-wrap tbody td[colspan]{display:block;text-align:center}
+  .tbl-wrap .row-actions{flex-wrap:wrap}
+  /* summary boxes two to a row, so the list itself starts near the top of the screen */
+  .stat-grid{grid-template-columns:1fr 1fr!important;gap:10px;margin-bottom:16px}
+  .stat{padding:12px 14px}
+  .stat .lbl{font-size:.74rem;margin-bottom:4px}
+  .stat .num{font-size:1.3rem}
 }
 </style>
 </head>
@@ -2754,6 +2779,17 @@ $$('.navbtn[data-view]').forEach(b=>b.onclick=()=>{
   if(b.dataset.view==='loans'){if(typeof loadLoans==='function')loadLoans();if($('#ln_taken')&&!$('#ln_taken').value)$('#ln_taken').value=new Date().toISOString().slice(0,10);if($('#ln_kind').value==='product')fillLoanProducts();}
   if(b.dataset.view==='investors'){if(typeof loadInvestors==='function')loadInvestors();if($('#in_date')&&!$('#in_date').value)$('#in_date').value=new Date().toISOString().slice(0,10);}
 });
+/* Phone cards: give every table cell its column name (data-label), whatever drew the table. */
+function labelTables(){
+  $$('.tbl-wrap table').forEach(t=>{
+    const hs=[...t.querySelectorAll('thead th')].map(th=>th.textContent.trim());
+    t.querySelectorAll('tbody tr').forEach(tr=>{let i=0;[...tr.children].forEach(td=>{
+      if(!td.hasAttribute('data-label'))td.setAttribute('data-label',td.colSpan>1?'':(hs[i]||''));i+=td.colSpan||1;});});
+  });
+}
+let LABEL_PENDING=false;
+new MutationObserver(()=>{if(LABEL_PENDING)return;LABEL_PENDING=true;requestAnimationFrame(()=>{LABEL_PENDING=false;labelTables();});})
+  .observe(document.body,{childList:true,subtree:true});
 /* ---------- Sections ----------
    The sidebar lists sections; each section's pages are the tabs in #secTabs (the same .navbtn
    buttons as before, so every click handler, data-view and data-perm still works). The tab last
