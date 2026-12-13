@@ -37,8 +37,8 @@ try:
         pg.on("pageerror", lambda e: errs.append(str(e)))
         pg.goto(f"{BASE}/admin",wait_until="networkidle")
         pg.fill("#user","owner"); pg.fill("#pw","jeddah2026"); pg.press("#pw","Enter")
-        pg.wait_for_selector(".navbtn[data-view='reports']",timeout=20000)
-        pg.click(".navbtn[data-view='reports']"); pg.wait_for_timeout(1500)
+        pg.wait_for_selector(".secbtn[data-sec='money']",timeout=20000)
+        pg.click(".secbtn[data-sec='money']"); pg.click(".navbtn[data-view='reports']"); pg.wait_for_timeout(1500)
         pg.select_option("#repType","pl"); pg.wait_for_timeout(2000)
         txt=pg.inner_text("#repCards") if pg.locator("#repCards").count() else pg.inner_text("#view-reports")
         for want in ("Goods sold","Delivery charged","Total takings","Gross profit","Net profit"):
