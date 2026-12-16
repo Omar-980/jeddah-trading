@@ -208,6 +208,7 @@ a{color:inherit}
 /* Tables run down the page itself — no box with its own scrollbar — and the header row
    stays at the top of the screen while you scroll a long list. */
 .tbl-wrap{background:#fff;border:1px solid var(--border);border-radius:var(--radius);overflow:visible}
+#promoRows input[type=number]{padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;background:#fff;font:inherit}#promoRows input[type=number]:focus{border-color:var(--primary,#0b3d24);outline:none}#promoRows input[type=checkbox],#promoAll{width:18px;height:18px}
 .tbl-wrap thead th:first-child{border-top-left-radius:calc(var(--radius) - 1px)}
 .tbl-wrap thead th:last-child{border-top-right-radius:calc(var(--radius) - 1px)}
 table{width:100%;border-collapse:collapse}
@@ -866,7 +867,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
 
       <section class="view" id="view-products">
         <div class="page-head"><div><h2>Products</h2><p>Add, edit and manage everything customers see</p></div><button class="btn btn-gold" id="addProd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px"><path d="M12 5v14M5 12h14"/></svg>Add Product</button></div>
-        <nav class="subtabs" data-subtabs="products"><button type="button" data-sub="list">All products</button><button type="button" data-sub="photos">Photo tools</button></nav>
+        <nav class="subtabs" data-subtabs="products"><button type="button" data-sub="list">All products</button><button type="button" data-sub="promo">Promo prices</button><button type="button" data-sub="photos">Photo tools</button></nav>
         <div data-subpane="list" class="toolbar"><input class="grow" id="prodSearch" placeholder="Search name, SKU or barcode…"><select id="prodCatFilter"><option value="">All categories</option></select><select id="prodStockFilter"><option value="">All products</option><option value="deals">⚡ Flash deals</option><option value="low">Low / out of stock</option><option value="new">New arrivals</option><option value="best">Best sellers</option></select></div>
         <div data-subpane="photos" class="panel" id="restorePanel" style="margin-bottom:16px">
           <h3>Put the original photos back</h3>
@@ -887,6 +888,23 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
             <span id="optNote" style="color:var(--muted);font-size:.86rem"></span>
           </div>
         </div>
+        <div data-subpane="promo" class="panel" style="margin-bottom:16px">
+          <h3>Promo prices</h3>
+          <p style="color:var(--muted);font-size:.86rem;margin-bottom:14px">Type a promo price next to any product or size. On the shop the normal price shows crossed out with the promo price in red, and orders are charged the promo price. Leave it empty for no promo. With an end date, every promo price here switches off by itself after that day.</p>
+          <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+            <div class="field" style="margin:0"><label>Promo ends after</label><input type="date" id="promoUntil"></div>
+            <div class="field" style="margin:0"><label>Take off ticked items</label><div style="display:flex;gap:6px"><input type="number" id="promoOff" value="50" min="1" style="width:90px"><button class="btn btn-outline" id="promoApplyOff" type="button">D off</button></div></div>
+            <span style="flex:1"></span>
+            <button class="btn btn-outline" id="promoEnd" type="button" style="color:#c0392b">End promotion now</button>
+            <button class="btn btn-primary" id="promoSave" type="button">Save prices</button>
+          </div>
+          <p id="promoNote" style="color:var(--muted);font-size:.86rem;margin-top:10px"></p>
+        </div>
+        <div data-subpane="promo" class="toolbar"><input class="grow" id="promoSearch" placeholder="Search products…"><label style="display:flex;gap:6px;align-items:center;font-size:.88rem;white-space:nowrap"><input type="checkbox" id="promoOnly"> Only items on promo</label></div>
+        <div data-subpane="promo" class="tbl-wrap"><table>
+          <thead><tr><th style="width:36px"><input type="checkbox" id="promoAll" aria-label="Tick all shown"></th><th>Product</th><th>Size</th><th>Normal price</th><th>Promo price</th><th>Status</th></tr></thead>
+          <tbody id="promoRows"></tbody>
+        </table></div>
         <div data-subpane="list" class="tbl-wrap"><table>
           <thead><tr><th>Product</th><th class="hide-sm">SKU</th><th class="hide-sm">Category</th><th>Price</th><th class="hide-sm">Cost</th><th>Stock</th><th class="hide-sm">Status</th><th></th></tr></thead>
           <tbody id="prodRows"></tbody>
@@ -2829,6 +2847,65 @@ function applySection(view){
 /* Sub-tabs inside a page (.subtabs[data-subtabs=view] + [data-subpane] parts). Parts without
    data-subpane (title, totals) always show. The last sub-tab is remembered per page. */
 const subAllowed=b=>{if(!b.dataset.subPerm)return true;try{return can(b.dataset.subPerm);}catch(e){return false;}};
+
+/* ---------- Promo prices (Stock → Products → Promo prices) ---------- */
+let PROMO=null;
+const promoKey=r=>r.pid+':'+r.vid;
+function promoStatus(r){
+  const pr=+r._promo||0;
+  if(!(pr>0))return '<span style="color:var(--muted)">—</span>';
+  if(!(pr<(+r._price||0)))return '<span class="tag" style="background:#fde2e2;color:#a33">Must be lower</span>';
+  const changed=r.promo!==pr||r.price!==+r._price;
+  if(!changed&&!r.live&&r.until)return '<span class="tag">Ended</span>';
+  return '<span class="tag" style="background:#e3f1e6;color:#1f6b3a">D'+((+r._price)-pr).toLocaleString('en-US')+' off</span>'+(changed?' <span style="color:#b7791f;font-size:.8rem">not saved</span>':'');
+}
+function renderPromo(){
+  if(!PROMO)return;
+  const q=($('#promoSearch').value||'').trim().toLowerCase(),only=$('#promoOnly').checked;
+  const list=PROMO.rows.filter(r=>(!q||(r.name+' '+r.size).toLowerCase().includes(q))&&(!only||(+r._promo>0)));
+  $('#promoRows').innerHTML=list.map(r=>'<tr data-k="'+promoKey(r)+'"><td><input type="checkbox" class="promoTick" aria-label="Tick"'+(r._tick?' checked':'')+'></td><td><b>'+esc(r.name)+'</b></td><td>'+esc(r.size||'—')+'</td>'+
+    '<td><input type="number" min="1" class="promoPrice" value="'+esc(r._price)+'" style="width:100px"></td>'+
+    '<td><input type="number" min="0" class="promoVal" value="'+(+r._promo>0?esc(r._promo):'')+'" placeholder="none" style="width:100px"></td>'+
+    '<td class="promoSt">'+promoStatus(r)+'</td></tr>').join('')||'<tr><td colspan="6" style="color:var(--muted);padding:18px">Nothing matches.</td></tr>';
+  const n=PROMO.rows.filter(r=>r.live).length;
+  $('#promoNote').textContent=n?(n+' price'+(n>1?'s':'')+' on promo now'+(PROMO.until?' — ends after '+new Date(PROMO.until+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'}):' — no end date')+'.'):'No promo prices running.';
+  labelTables();
+}
+function setPromo(d){
+  PROMO=d;PROMO.rows.forEach(r=>{r._price=r.price;r._promo=r.promo>0?r.promo:'';r._tick=false;});$('#promoAll').checked=false;
+  $('#promoUntil').value=d.until||$('#promoUntil').value||'';renderPromo();
+}
+async function loadPromo(){
+  try{setPromo(await api('/admin/promo'));}catch(e){PROMO=null;}
+}
+const promoRow=tr=>PROMO.rows.find(r=>promoKey(r)===tr.dataset.k);
+if($('#promoRows')){
+  $('#promoRows').addEventListener('input',e=>{const tr=e.target.closest('tr[data-k]');if(!tr)return;const r=promoRow(tr);
+    if(e.target.classList.contains('promoPrice'))r._price=e.target.value;
+    if(e.target.classList.contains('promoVal'))r._promo=e.target.value;
+    tr.querySelector('.promoSt').innerHTML=promoStatus(r);});
+  $('#promoRows').addEventListener('change',e=>{if(e.target.classList.contains('promoTick'))promoRow(e.target.closest('tr'))._tick=e.target.checked;});
+  $('#promoAll').onchange=e=>{$$('#promoRows tr[data-k]').forEach(tr=>{promoRow(tr)._tick=e.target.checked;});renderPromo();};
+  $('#promoSearch').oninput=renderPromo;$('#promoOnly').onchange=renderPromo;
+  $('#promoApplyOff').onclick=()=>{const off=+$('#promoOff').value||0;if(!(off>0)){toast('Enter an amount');return;}
+    const t=PROMO.rows.filter(r=>r._tick);if(!t.length){toast('Tick the items first');return;}
+    let skipped=0;t.forEach(r=>{const v=(+r._price||0)-off;if(v>0)r._promo=v;else skipped++;});
+    renderPromo();toast((t.length-skipped)+' promo prices filled in — press Save prices'+(skipped?' ('+skipped+' too cheap, skipped)':''));};
+  $('#promoSave').onclick=async()=>{
+    const until=$('#promoUntil').value,untilChanged=until!==(PROMO.until||'');
+    const items=PROMO.rows.filter(r=>r.price!==+r._price||(r.promo||0)!==(+r._promo||0)||(+r._promo>0&&(untilChanged||!r.live)))
+      .map(r=>({pid:r.pid,vid:r.vid,price:+r._price,promo:+r._promo||0}));
+    if(!items.length){toast('No changes to save');return;}
+    if(!until&&items.some(i=>i.promo>0)&&!confirm('No end date is set, so these promo prices stay until you remove them. Save anyway?'))return;
+    try{setPromo(await api('/admin/promo',{method:'POST',body:JSON.stringify({until,items})}));toast(items.length+' price'+(items.length>1?'s':'')+' saved');if(typeof loadProducts==='function')loadProducts();}
+    catch(e){toast(e.message||'Could not save');}
+  };
+  $('#promoEnd').onclick=async()=>{
+    if(!confirm('End the promotion now? Every promo price with an end date goes back to the normal price straight away.'))return;
+    try{setPromo(await api('/admin/promo/end',{method:'POST'}));toast('Promotion ended — normal prices are back');if(typeof loadProducts==='function')loadProducts();}
+    catch(e){toast(e.message||'Could not end it');}
+  };
+}
 function setSub(view,key,push){
   const nav=$('.subtabs[data-subtabs="'+view+'"]');if(!nav)return;
   const all=[...nav.querySelectorAll('[data-sub]')],ok=all.filter(subAllowed);
@@ -2839,6 +2916,7 @@ function setSub(view,key,push){
   $$('#view-'+view+' [data-subpane]').forEach(el=>el.classList.toggle('sub-off',el.dataset.subpane!==key));
   try{localStorage.setItem('jt_sub_'+view,key);}catch(e){}
   if(push&&location.hash!=='#'+view+'/'+key)history.pushState(null,'','#'+view+'/'+key);
+  if(view==='products'&&key==='promo'&&!PROMO&&TOKEN)loadPromo();
   requestAnimationFrame(labelTables);
 }
 const savedSub=v=>{try{return localStorage.getItem('jt_sub_'+v)||'';}catch(e){return '';}};
