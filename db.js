@@ -539,6 +539,10 @@ if (!columnExists('products', 'weight_g'))    db.exec('ALTER TABLE products ADD 
 if (!columnExists('product_variants', 'gbp_price')) db.exec('ALTER TABLE product_variants ADD COLUMN gbp_price REAL DEFAULT 0');
 if (!columnExists('product_variants', 'gbp_sale'))  db.exec('ALTER TABLE product_variants ADD COLUMN gbp_sale REAL DEFAULT 0');
 if (!columnExists('product_variants', 'uk_stock'))  db.exec('ALTER TABLE product_variants ADD COLUMN uk_stock INTEGER DEFAULT 0');
+// A promotion's sale price can carry an end time (UTC, 'YYYY-MM-DD HH:MM:SS'; '' = no end).
+// Past it the sale price simply stops counting, everywhere prices are read.
+if (!columnExists('products', 'promo_until'))         db.exec("ALTER TABLE products ADD COLUMN promo_until TEXT DEFAULT ''");
+if (!columnExists('product_variants', 'promo_until')) db.exec("ALTER TABLE product_variants ADD COLUMN promo_until TEXT DEFAULT ''");
 // An order remembers which market and which money it was taken in, so a pound order is never
 // added to a dalasi total by accident.
 if (!columnExists('orders', 'market'))        db.exec("ALTER TABLE orders ADD COLUMN market TEXT DEFAULT 'gm'");
@@ -1008,6 +1012,14 @@ function seedIfEmpty() {
 seedIfEmpty();
 
 /* ---------- Helpers ---------- */
+const nowUtc = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+// The live sale price of a product or size row, or null: below the normal price and not past its end.
+function saleOf(dp, price, until) {
+  dp = Number(dp) || 0;
+  if (!(dp > 0 && dp < Number(price))) return null;
+  if (until && String(until) <= nowUtc()) return null;
+  return dp;
+}
 function rowToProduct(r, includeCost) {
   const gallery = safeArr(r.images);
   const dp = Number(r.discount_price) || 0;
@@ -1018,7 +1030,7 @@ function rowToProduct(r, includeCost) {
     isNew: !!r.is_new,                       // "New Arrival" badge (public)
     status: r.status || 'active',
     brand: r.brand || '',
-    sale: (dp > 0 && dp < r.price) ? dp : null,   // active discount price ("flash deal")
+    sale: saleOf(dp, r.price, r.promo_until),   // active discount price ("flash deal")
     weight: r.weight || '', dims: r.dimensions || '', video: r.video_url || '',
     /* The UK side of the same product. `ukActive` false means it never reaches a UK shopper —
        which is how honey and anything else that cannot lawfully be sent is kept out. */
@@ -1087,7 +1099,7 @@ function variantRows(productId, includeAll) {
       id: v.id, productId: v.product_id,
       label_en: v.label_en || '', label_ar: v.label_ar || '',
       price: Number(v.price) || 0,
-      sale: (dp > 0 && dp < v.price) ? dp : null,
+      sale: saleOf(dp, v.price, v.promo_until),
       stock: Number(v.stock) || 0,
       active: !!v.is_active,
       sort: v.sort_order || 0,
@@ -1096,7 +1108,7 @@ function variantRows(productId, includeAll) {
       ukStock: Number(v.uk_stock) || 0,
     };
     if (includeAll) { out.cost = Number(v.cost) || 0; out.sku = v.sku || ''; out.barcode = v.barcode || '';
-                      out.discount_price = dp; out.minStock = Number(v.min_stock) || 0; }
+                      out.discount_price = dp; out.promoUntil = v.promo_until || ''; out.minStock = Number(v.min_stock) || 0; }
     return out;
   });
 }
@@ -1107,7 +1119,7 @@ function variantById(id) {
   if (!v) return null;
   const dp = Number(v.discount_price) || 0;
   return { id: v.id, productId: v.product_id, label_en: v.label_en || '', label_ar: v.label_ar || '',
-           price: Number(v.price) || 0, sale: (dp > 0 && dp < v.price) ? dp : null,
+           price: Number(v.price) || 0, sale: saleOf(dp, v.price, v.promo_until),
            cost: Number(v.cost) || 0, stock: Number(v.stock) || 0, minStock: Number(v.min_stock) || 0,
            ukPrice: Number(v.gbp_price) || 0,
            ukSale: (Number(v.gbp_sale) > 0 && Number(v.gbp_sale) < Number(v.gbp_price)) ? Number(v.gbp_sale) : null,
@@ -1678,4 +1690,4 @@ const queries = {
   zoneById:    (id) => db.prepare('SELECT * FROM delivery_zones WHERE id=?').get(id),
 };
 
-module.exports = { db, DB_PATH, DATA_DIR, queries, getSetting, setSetting, rowToProduct, DEFAULT_SETTINGS, hashPassword, verifyPassword, ALL_PERMS, logMove, nextPoNumber, logAct, newReferralCode, deleteCustomerData, recordInvestorSalesForOrder, reverseInvestorSalesForOrder, variantById, variantByCode, r2 };
+module.exports = { saleOf, nowUtc, db, DB_PATH, DATA_DIR, queries, getSetting, setSetting, rowToProduct, DEFAULT_SETTINGS, hashPassword, verifyPassword, ALL_PERMS, logMove, nextPoNumber, logAct, newReferralCode, deleteCustomerData, recordInvestorSalesForOrder, reverseInvestorSalesForOrder, variantById, variantByCode, r2 };

@@ -9,7 +9,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { db, DB_PATH, queries, getSetting, setSetting, hashPassword, verifyPassword, ALL_PERMS, logMove, nextPoNumber, logAct, newReferralCode, deleteCustomerData, recordInvestorSalesForOrder, reverseInvestorSalesForOrder, variantById, variantByCode, r2 } = require('./db');
+const { saleOf, nowUtc, db, DB_PATH, queries, getSetting, setSetting, hashPassword, verifyPassword, ALL_PERMS, logMove, nextPoNumber, logAct, newReferralCode, deleteCustomerData, recordInvestorSalesForOrder, reverseInvestorSalesForOrder, variantById, variantByCode, r2 } = require('./db');
 
 const PORT = process.env.PORT || 3000;
 // The shop's real address. Visits to Render's *.onrender.com address are sent here.
@@ -336,6 +336,38 @@ function customerPublic(c) {
            point_value: Number(getSetting('loyalty_point_value')) || 1,
            max_redeem_pct: Number(getSetting('loyalty_max_redeem_pct')) || 30 };
 }
+/* Promo prices: every active product (or each of its active sizes) with its normal price,
+   promo price and end time. `until` is the end date most promo rows share, for the form. */
+function promoTable() {
+  const rows = [];
+  const prods = db.prepare('SELECT id,name_en,category_slug,price,discount_price,promo_until,stock FROM products WHERE is_active=1 ORDER BY name_en COLLATE NOCASE').all();
+  const vstmt = db.prepare('SELECT id,label_en,price,discount_price,promo_until,stock FROM product_variants WHERE product_id=? AND is_active=1 ORDER BY sort_order, id');
+  for (const p of prods) {
+    const vs = vstmt.all(p.id);
+    const one = (x, vid, size) => rows.push({ pid: p.id, vid, name: String(p.name_en || '').trim(), size, cat: p.category_slug,
+      price: Number(x.price) || 0, promo: Number(x.discount_price) || 0, until: x.promo_until || '',
+      live: saleOf(x.discount_price, x.price, x.promo_until) != null, stock: Number(x.stock) || 0 });
+    if (vs.length) for (const v of vs) one(v, v.id, v.label_en || ''); else one(p, 0, '');
+  }
+  const tally = {};
+  for (const x of rows) if (x.promo > 0 && x.until) tally[x.until] = (tally[x.until] || 0) + 1;
+  const until = Object.keys(tally).sort((a, b) => tally[b] - tally[a])[0] || '';
+  // shown as the last day of the promo (stored as midnight after it)
+  let untilDay = '';
+  if (until) { const d = new Date(until.replace(' ', 'T') + 'Z'); d.setUTCSeconds(d.getUTCSeconds() - 1); untilDay = d.toISOString().slice(0, 10); }
+  return { rows, until: untilDay, now: nowUtc() };
+}
+// Expired promo prices are cleared, so an old promo never lingers in the product editor.
+function clearExpiredPromos() {
+  try {
+    const n = nowUtc();
+    db.prepare("UPDATE products SET discount_price=0, promo_until='' WHERE promo_until<>'' AND promo_until<=?").run(n);
+    db.prepare("UPDATE product_variants SET discount_price=0, promo_until='' WHERE promo_until<>'' AND promo_until<=?").run(n);
+  } catch (e) { console.error('promo cleanup', e.message); }
+}
+clearExpiredPromos();
+setInterval(clearExpiredPromos, 10 * 60 * 1000).unref();
+
 const money0 = n => 'D' + Number(n || 0).toLocaleString('en-US');
 
 /* ---------- sale lines: one pricing path for the website and the shop counter ----------
@@ -3332,6 +3364,56 @@ async function api(req, res, url) {
       return send(res, 200, { activity: queries.activityLog(Number(url.searchParams.get('limit')) || 100) });
     }
 
+    // ---- PROMO PRICES: one table of every product and size, normal + promo price + end date ----
+    if (r[1] === 'promo' && !r[2] && method === 'GET') {
+      if (!hasPerm(me, 'products')) return send(res, 403, { error: 'No permission' });
+      return send(res, 200, promoTable());
+    }
+    if (r[1] === 'promo' && !r[2] && method === 'POST') {
+      if (!requirePerm(req, res, 'products')) return;
+      const b = await readBody(req);
+      let until = '';
+      if (b.until) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.until))) return send(res, 400, { error: 'Pick a valid end date' });
+        // The promo runs to the END of the chosen day (Gambia time = UTC).
+        const d = new Date(String(b.until) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1);
+        until = d.toISOString().replace('T', ' ').slice(0, 19);
+        if (until <= nowUtc()) return send(res, 400, { error: 'The end date has already passed' });
+      }
+      const items = Array.isArray(b.items) ? b.items : [];
+      if (!items.length) return send(res, 400, { error: 'Nothing to save' });
+      const plan = [];
+      for (const it of items) {
+        const vid = Number(it.vid) || 0, pid = Number(it.pid) || 0;
+        const row = vid ? db.prepare('SELECT id,label_en,price,discount_price,product_id FROM product_variants WHERE id=?').get(vid)
+                        : db.prepare('SELECT id,name_en,price,discount_price FROM products WHERE id=?').get(pid);
+        if (!row || (vid && pid && row.product_id !== pid)) return send(res, 404, { error: 'A product in the list no longer exists — reload the page' });
+        const price = it.price != null && it.price !== '' ? Number(it.price) : Number(row.price);
+        const promo = Number(it.promo) || 0;
+        const label = vid ? (db.prepare('SELECT name_en FROM products WHERE id=?').get(row.product_id).name_en + ' ' + row.label_en) : row.name_en;
+        if (!(price > 0)) return send(res, 400, { error: `${label.trim()}: the normal price must be above zero` });
+        if (promo < 0 || (promo > 0 && promo >= price)) return send(res, 400, { error: `${label.trim()}: the promo price must be lower than the normal price` });
+        plan.push({ vid, pid: vid ? row.product_id : row.id, price, promo });
+      }
+      db.exec('BEGIN');
+      try {
+        for (const x of plan) {
+          const u = x.promo > 0 ? until : '';
+          if (x.vid) db.prepare('UPDATE product_variants SET price=?, discount_price=?, promo_until=? WHERE id=?').run(x.price, x.promo, u, x.vid);
+          else db.prepare("UPDATE products SET price=?, discount_price=?, promo_until=?, updated_at=datetime('now') WHERE id=?").run(x.price, x.promo, u, x.pid);
+        }
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      logAct(me.username, 'promo_prices', plan.length + ' prices saved' + (until ? ' (ends ' + b.until + ')' : ''));
+      return send(res, 200, promoTable());
+    }
+    if (r[1] === 'promo' && r[2] === 'end' && method === 'POST') {
+      if (!requirePerm(req, res, 'products')) return;
+      const a = db.prepare("UPDATE products SET discount_price=0, promo_until='' WHERE promo_until<>''").run().changes;
+      const v = db.prepare("UPDATE product_variants SET discount_price=0, promo_until='' WHERE promo_until<>''").run().changes;
+      logAct(me.username, 'promo_end', (a + v) + ' promo prices removed');
+      return send(res, 200, promoTable());
+    }
     // ---- INVENTORY: stock ledger + adjustments (products perm) ----
     if (r[1] === 'stock-moves' && method === 'GET') {
       if (!hasPerm(me, 'products')) return send(res, 403, { error: 'No permission' });
