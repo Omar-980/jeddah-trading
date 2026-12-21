@@ -914,7 +914,10 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
       <section class="view" id="view-orders">
         <div class="page-head"><div><h2>Orders</h2><p>Manage and fulfil customer orders</p></div></div>
         <div class="toolbar"><select id="ordFilter"><option value="">All statuses</option><option value="new">New</option><option value="confirmed">Confirmed</option><option value="paid">Paid</option><option value="packed">Packed</option><option value="out_for_delivery">Out for delivery</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option></select>
-          <select id="ordChannel"><option value="">All sales</option><option value="online">Online only (website + WhatsApp)</option><option value="whatsapp">WhatsApp only</option><option value="messenger">Messenger only</option><option value="onsite">In-shop only</option><option value="reseller">Resellers only</option></select></div>
+          <select id="ordChannel"><option value="">All sales</option><option value="online">Online only (website + WhatsApp)</option><option value="whatsapp">WhatsApp only</option><option value="messenger">Messenger only</option><option value="onsite">In-shop only</option><option value="reseller">Resellers only</option></select>
+          <select id="ordDate" aria-label="Date"><option value="">All dates</option><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="7d">Last 7 days</option><option value="month">This month</option><option value="lastmonth">Last month</option><option value="custom">Pick dates…</option></select>
+          <span id="ordDateRange" style="display:none;gap:6px;align-items:center"><input type="date" id="ordFrom" aria-label="From"><span style="color:var(--muted)">to</span><input type="date" id="ordTo" aria-label="To"></span></div>
+        <div id="ordSummary" style="display:none;margin:-4px 0 14px;font-size:.9rem;color:var(--muted)"></div>
         <div id="ordList"></div>
         <div id="ordMore"></div>
       </section>
@@ -3767,10 +3770,35 @@ const ORD_STEP=10;
 async function loadOrders(){const f=$('#ordFilter').value;const d=await api('/admin/orders'+(f?'?status='+f:''));ORDERS=d.orders;renderOrders();}
 $('#ordFilter').onchange=()=>{ORD_SHOWN=ORD_STEP;loadOrders();};
 $('#ordChannel').onchange=()=>{ORD_SHOWN=ORD_STEP;renderOrders();};
+/* Date filter. Orders are stored in UTC, which is Gambia time, so a day is a plain date string. */
+const ymd=d=>d.toISOString().slice(0,10);
+function ordDateRange(){
+  const v=$('#ordDate').value,t=new Date(),today=ymd(t);
+  const ago=n=>{const d=new Date(t);d.setUTCDate(d.getUTCDate()-n);return ymd(d);};
+  if(v==='today')return [today,today];
+  if(v==='yesterday')return [ago(1),ago(1)];
+  if(v==='7d')return [ago(6),today];
+  if(v==='month')return [today.slice(0,8)+'01',today];
+  if(v==='lastmonth'){const d=new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),0));return [ymd(d).slice(0,8)+'01',ymd(d)];}
+  if(v==='custom'){let a=$('#ordFrom').value,b=$('#ordTo').value;if(a&&b&&a>b)[a,b]=[b,a];return [a||'0000-00-00',b||'9999-12-31'];}
+  return null;
+}
+$('#ordDate').onchange=()=>{const c=$('#ordDate').value==='custom';$('#ordDateRange').style.display=c?'inline-flex':'none';
+  if(c&&!$('#ordFrom').value){const t=ymd(new Date());$('#ordFrom').value=t.slice(0,8)+'01';$('#ordTo').value=t;}
+  ORD_SHOWN=ORD_STEP;renderOrders();};
+$('#ordFrom').onchange=$('#ordTo').onchange=()=>{ORD_SHOWN=ORD_STEP;renderOrders();};
 function renderOrders(){
   const editable=can('orders');
   const ch=$('#ordChannel').value;
   let list=ch?ORDERS.filter(o=>{const c=o.channel||'online';return ch==='online'?(c!=='onsite'&&c!=='reseller'):c===ch;}):ORDERS;
+  const rg=ordDateRange();
+  if(rg)list=list.filter(o=>{const d=String(o.created_at||'').slice(0,10);return d>=rg[0]&&d<=rg[1];});
+  const sm=$('#ordSummary');
+  if(rg){const live=list.filter(o=>o.status!=='cancelled'&&o.market!=='uk'),fmtD=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
+    const span=rg[0]==='0000-00-00'&&rg[1]==='9999-12-31'?'':(rg[0]===rg[1]?fmtD(rg[0]):(rg[0]==='0000-00-00'?'up to '+fmtD(rg[1]):fmtD(rg[0])+' – '+(rg[1]==='9999-12-31'?'today':fmtD(rg[1]))));
+    sm.innerHTML=(span?'<b style="color:var(--green-800)">'+span+'</b> · ':'')+list.length+' order'+(list.length===1?'':'s')+(live.length?' · '+money(live.reduce((a,o)=>a+(+o.total||0),0))+' in dalasi (cancelled not counted)':'');
+    sm.style.display='';}
+  else sm.style.display='none';
   if(!list.length){
     $('#ordList').innerHTML='<div class="panel" style="text-align:center;color:var(--muted)">No orders to show.</div>';
     $('#ordMore').innerHTML='';
