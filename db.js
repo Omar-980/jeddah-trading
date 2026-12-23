@@ -543,6 +543,21 @@ if (!columnExists('product_variants', 'uk_stock'))  db.exec('ALTER TABLE product
 // Past it the sale price simply stops counting, everywhere prices are read.
 if (!columnExists('products', 'promo_until'))         db.exec("ALTER TABLE products ADD COLUMN promo_until TEXT DEFAULT ''");
 if (!columnExists('product_variants', 'promo_until')) db.exec("ALTER TABLE product_variants ADD COLUMN promo_until TEXT DEFAULT ''");
+/* Bulk stock by weight. A product with bulk_mode=1 keeps ONE stock in grams (or millilitres when
+   bulk_unit='l') and every size sells from it: a size's pack_g is its weight, and the packs
+   available are worked out (floor(bulk_g / pack_g)), never stored. Products without it keep
+   counting stock per size exactly as before; the per-size stock column is simply left alone, so
+   switching bulk off again brings the old counts back. */
+if (!columnExists('products', 'bulk_mode'))  db.exec('ALTER TABLE products ADD COLUMN bulk_mode INTEGER DEFAULT 0');
+if (!columnExists('products', 'bulk_unit'))  db.exec("ALTER TABLE products ADD COLUMN bulk_unit TEXT DEFAULT 'kg'");
+if (!columnExists('products', 'bulk_g'))     db.exec('ALTER TABLE products ADD COLUMN bulk_g INTEGER DEFAULT 0');
+if (!columnExists('products', 'bulk_min_g')) db.exec('ALTER TABLE products ADD COLUMN bulk_min_g INTEGER DEFAULT 0');
+if (!columnExists('products', 'bulk_cost'))  db.exec('ALTER TABLE products ADD COLUMN bulk_cost REAL DEFAULT 0');   // per kg / litre
+if (!columnExists('product_variants', 'pack_g')) db.exec('ALTER TABLE product_variants ADD COLUMN pack_g INTEGER DEFAULT 0');
+// the weight behind a stock movement / an investor's share of a sale (bulk products only)
+if (!columnExists('stock_moves', 'grams'))       db.exec('ALTER TABLE stock_moves ADD COLUMN grams INTEGER DEFAULT 0');
+if (!columnExists('stock_moves', 'grams_after')) db.exec('ALTER TABLE stock_moves ADD COLUMN grams_after INTEGER');
+if (!columnExists('investor_sales', 'grams'))    db.exec('ALTER TABLE investor_sales ADD COLUMN grams REAL DEFAULT 0');
 // An order remembers which market and which money it was taken in, so a pound order is never
 // added to a dalasi total by accident.
 if (!columnExists('orders', 'market'))        db.exec("ALTER TABLE orders ADD COLUMN market TEXT DEFAULT 'gm'");
@@ -1012,6 +1027,61 @@ function seedIfEmpty() {
 seedIfEmpty();
 
 /* ---------- Helpers ---------- */
+// Bulk settings of a product, or null when it counts stock per size / per piece as usual.
+function bulkOf(productId) {
+  const r = db.prepare('SELECT bulk_mode,bulk_unit,bulk_g,bulk_min_g,bulk_cost FROM products WHERE id=?').get(Number(productId));
+  if (!r || !Number(r.bulk_mode)) return null;
+  return { unit: r.bulk_unit === 'l' ? 'l' : 'kg', g: Math.max(0, Number(r.bulk_g) || 0),
+           minG: Math.max(0, Number(r.bulk_min_g) || 0), cost: Number(r.bulk_cost) || 0 };
+}
+// A size that sells from its product's bulk stock: { pid, packG, bulk } — else null.
+function bulkSize(variantId) {
+  if (!variantId) return null;
+  const v = db.prepare('SELECT product_id, pack_g FROM product_variants WHERE id=?').get(Number(variantId));
+  if (!v || !(Number(v.pack_g) > 0)) return null;
+  const b = bulkOf(v.product_id);
+  return b ? { pid: v.product_id, packG: Number(v.pack_g), bulk: b } : null;
+}
+// Shop stock (not UK) of a product or one of its sizes, in pieces/packs.
+function stockOf(productId, variantId) {
+  if (variantId) {
+    const bs = bulkSize(variantId);
+    if (bs) return Math.floor(bs.bulk.g / bs.packG);
+    const v = db.prepare('SELECT stock FROM product_variants WHERE id=?').get(Number(variantId));
+    return Math.max(0, Number(v && v.stock) || 0);
+  }
+  const p = db.prepare('SELECT stock FROM products WHERE id=?').get(Number(productId));
+  return Math.max(0, Number(p && p.stock) || 0);
+}
+/* The one place stock moves for a sale, a cancel, a return or an order edit: qty > 0 puts
+   pieces back, qty < 0 takes them. A bulk size moves its product's weight (qty × pack weight);
+   UK stock is always counted per size/product. */
+function moveStock(productId, variantId, qty, uk) {
+  qty = Number(qty) || 0;
+  if (!qty) return;
+  if (uk) {
+    if (variantId) db.prepare('UPDATE product_variants SET uk_stock = MAX(0, uk_stock + ?) WHERE id=?').run(qty, Number(variantId));
+    else db.prepare('UPDATE products SET uk_stock = MAX(0, uk_stock + ?) WHERE id=?').run(qty, Number(productId));
+    return;
+  }
+  if (variantId) {
+    const bs = bulkSize(variantId);
+    if (bs) { db.prepare('UPDATE products SET bulk_g = MAX(0, bulk_g + ?) WHERE id=?').run(Math.round(qty * bs.packG), bs.pid); return; }
+    db.prepare('UPDATE product_variants SET stock = MAX(0, stock + ?) WHERE id=?').run(qty, Number(variantId));
+  } else db.prepare('UPDATE products SET stock = MAX(0, stock + ?) WHERE id=?').run(qty, Number(productId));
+}
+// A change to a bulk product's weight itself (a delivery, a recount), logged in grams.
+function moveBulk(productId, grams, reason, ref, byUser) {
+  const b = bulkOf(productId);
+  if (!b) return null;
+  const next = Math.max(0, b.g + Math.round(Number(grams) || 0));
+  db.prepare('UPDATE products SET bulk_g=?, updated_at=datetime(\'now\') WHERE id=?').run(next, Number(productId));
+  const name = (db.prepare('SELECT name_en FROM products WHERE id=?').get(Number(productId)) || {}).name_en || '';
+  if (next !== b.g)
+    db.prepare('INSERT INTO stock_moves(product_id,product_name,qty_change,stock_after,reason,ref,by_user,grams,grams_after) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run(Number(productId), name, 0, 0, String(reason || 'adjustment').slice(0, 30), String(ref || '').slice(0, 160), byUser || '', next - b.g, next);
+  return next;
+}
 const nowUtc = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
 // The live sale price of a product or size row, or null: below the normal price and not past its end.
 function saleOf(dp, price, until) {
@@ -1059,6 +1129,10 @@ function rowToProduct(r, includeCost) {
       p.price = cheapest.price;                 // list price of the cheapest size
       p.sale = cheapest.sale;                   // its flash-deal price, if it has one
       p.stock = live.reduce((s, v) => s + v.stock, 0);
+      // A bulk product's sizes all draw on one weight, so adding their packs up would count the
+      // same goods several times; its stock is the packs of its smallest size instead.
+      const bk = bulkOf(r.id);
+      if (bk) { const packs = live.filter(v => v.packG > 0).map(v => v.stock); p.stock = packs.length ? Math.max(...packs) : 0; }
       // The same summary again in pounds, from the sizes that actually have a UK price.
       const ukLive = live.filter(v => v.ukPrice > 0);
       if (ukLive.length) {
@@ -1071,6 +1145,10 @@ function rowToProduct(r, includeCost) {
       } else { p.ukPrice = 0; p.ukSale = null; }
       p.ukStock = live.reduce((s, v) => s + v.ukStock, 0);
     }
+  }
+  if (includeCost) {   // the bulk weight is for staff only — customers just see in / out of stock
+    const bk = bulkOf(r.id);
+    p.bulk = bk ? { on: true, unit: bk.unit, g: bk.g, minG: bk.minG, cost: bk.cost } : { on: false, unit: r.bulk_unit === 'l' ? 'l' : 'kg', g: Number(r.bulk_g) || 0, minG: Number(r.bulk_min_g) || 0, cost: Number(r.bulk_cost) || 0 };
   }
   if (includeCost) {   // admin-only inventory + costing fields
     p.cost = r.cost || 0;
@@ -1093,14 +1171,17 @@ function variantRows(productId, includeAll) {
   const rows = db.prepare(
     'SELECT * FROM product_variants WHERE product_id=?' + (includeAll ? '' : ' AND is_active=1') +
     ' ORDER BY sort_order ASC, id ASC').all(productId);
+  const bulk = bulkOf(productId);
   return rows.map(v => {
     const dp = Number(v.discount_price) || 0;
+    const packG = Number(v.pack_g) || 0;
     const out = {
       id: v.id, productId: v.product_id,
       label_en: v.label_en || '', label_ar: v.label_ar || '',
       price: Number(v.price) || 0,
       sale: saleOf(dp, v.price, v.promo_until),
-      stock: Number(v.stock) || 0,
+      stock: (bulk && packG > 0) ? Math.floor(bulk.g / packG) : (Number(v.stock) || 0),
+      packG,
       active: !!v.is_active,
       sort: v.sort_order || 0,
       ukPrice: Number(v.gbp_price) || 0,
@@ -1120,7 +1201,7 @@ function variantById(id) {
   const dp = Number(v.discount_price) || 0;
   return { id: v.id, productId: v.product_id, label_en: v.label_en || '', label_ar: v.label_ar || '',
            price: Number(v.price) || 0, sale: saleOf(dp, v.price, v.promo_until),
-           cost: Number(v.cost) || 0, stock: Number(v.stock) || 0, minStock: Number(v.min_stock) || 0,
+           cost: Number(v.cost) || 0, stock: stockOf(v.product_id, v.id), packG: Number(v.pack_g) || 0, minStock: Number(v.min_stock) || 0,
            ukPrice: Number(v.gbp_price) || 0,
            ukSale: (Number(v.gbp_sale) > 0 && Number(v.gbp_sale) < Number(v.gbp_price)) ? Number(v.gbp_sale) : null,
            ukStock: Number(v.uk_stock) || 0,
@@ -1235,10 +1316,46 @@ function deleteCustomerData(customerId) {
   return tally;
 }
 
+/* A sale of a size that sells from a bulk weight. All stakes in the product share the one bag:
+   the sale goes first to the stakes in the size that was sold, then — when those are used up —
+   to the other stakes in the same product, by weight, so the bag is always fully shared between
+   its investors. Each stake keeps counting in its OWN unit (packs of its size, or kg/litres for a
+   stake in the whole product), which is what the investor sees: a 1 kg sale that lands in a stake
+   of 100g packs shows there as 10 packs. The money is always that sale's real price and cost. */
+function recordBulkInvestorLine(orderId, orderNumber, it, vid, bs) {
+  let leftG = (Number(it.qty) || 0) * bs.packG;
+  if (leftG <= 0) return;
+  const packPrice = Number(it.price) || 0;            // what one pack of the size sold was charged
+  const stakes = db.prepare(`SELECT i.*, v.pack_g vpack FROM investments i LEFT JOIN product_variants v ON v.id=i.variant_id
+      WHERE i.product_id=? AND i.status IN ('active','completed')
+      ORDER BY CASE WHEN i.variant_id = ? THEN 0 ELSE 1 END, i.id`).all(it.id, vid);
+  for (const inv of stakes) {
+    if (leftG <= 0.0001) break;
+    const unitG = inv.variant_id ? (Number(inv.vpack) || 0) : 1000;
+    if (!(unitG > 0)) continue;                         // a size without a weight can't share by weight
+    const soldG = Number(db.prepare('SELECT COALESCE(SUM(CASE WHEN grams<>0 THEN grams ELSE qty*? END),0) g FROM investor_sales WHERE investment_id=?')
+      .get(unitG, inv.id).g) || 0;
+    const capG = inv.qty_funded * unitG - soldG;
+    if (capG <= 0.0001) continue;
+    const takeG = Math.min(capG, leftG); leftG -= takeG;
+    const q = Math.round(takeG / unitG * 10000) / 10000;
+    const revenue = r2(packPrice * takeG / bs.packG);
+    const cost = r2(inv.cost_per_unit * q);
+    const gross = r2(revenue - cost);
+    const ip = r2(gross * inv.investor_pct / 100);
+    db.prepare(`INSERT INTO investor_sales(investment_id,investor_id,order_id,order_number,product_id,variant_id,qty,unit_price,revenue,cost,gross_profit,investor_profit,business_profit,grams)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(inv.id, inv.investor_id, orderId, orderNumber || '', it.id, vid, q, q ? r2(revenue / q) : 0, revenue, cost, gross, ip, r2(gross - ip), takeG);
+    if (soldG + takeG >= inv.qty_funded * unitG - 0.0001 && inv.status === 'active')
+      db.prepare("UPDATE investments SET status='completed' WHERE id=?").run(inv.id);
+  }
+}
 function recordInvestorSalesForOrder(orderId, orderNumber, items, byRef = '') {
   for (const it of items) {
     let left = Number(it.qty) || 0;
     if (left <= 0) continue;
+    const bs = it.variantId ? bulkSize(it.variantId) : null;
+    if (bs && !it.uk) { recordBulkInvestorLine(orderId, orderNumber, it, Number(it.variantId), bs); continue; }
     /* Which investments may absorb this line.
        - A line with a size can be funded by an investment in THAT size, or by an older
          product-level investment (variant_id IS NULL) so existing stakes keep earning.
@@ -1279,15 +1396,15 @@ function recordInvestorSalesForOrder(orderId, orderNumber, items, byRef = '') {
 function reverseInvestorSalesForOrder(orderId) {
   const rows = db.prepare(`SELECT investment_id, investor_id, order_number, product_id, variant_id, unit_price,
       SUM(qty) qty, SUM(revenue) revenue, SUM(cost) cost, SUM(gross_profit) gross_profit,
-      SUM(investor_profit) investor_profit, SUM(business_profit) business_profit
+      SUM(investor_profit) investor_profit, SUM(business_profit) business_profit, SUM(grams) grams
     FROM investor_sales WHERE order_id=?
     GROUP BY investment_id, investor_id, product_id, COALESCE(variant_id,0), unit_price
     HAVING SUM(qty) > 0`).all(orderId);
   for (const s of rows) {
-    db.prepare(`INSERT INTO investor_sales(investment_id,investor_id,order_id,order_number,product_id,variant_id,qty,unit_price,revenue,cost,gross_profit,investor_profit,business_profit)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    db.prepare(`INSERT INTO investor_sales(investment_id,investor_id,order_id,order_number,product_id,variant_id,qty,unit_price,revenue,cost,gross_profit,investor_profit,business_profit,grams)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(s.investment_id, s.investor_id, orderId, s.order_number, s.product_id, s.variant_id || null, -s.qty, s.unit_price,
-           -r2(s.revenue), -r2(s.cost), -r2(s.gross_profit), -r2(s.investor_profit), -r2(s.business_profit));
+           -r2(s.revenue), -r2(s.cost), -r2(s.gross_profit), -r2(s.investor_profit), -r2(s.business_profit), -(Number(s.grams) || 0));
     db.prepare("UPDATE investments SET status='active' WHERE id=? AND status='completed'").run(s.investment_id);
   }
 }
@@ -1298,13 +1415,16 @@ function logMove(productId, qtyChange, reason, ref, byUser, variantId) {
   const p = db.prepare('SELECT stock, name_en FROM products WHERE id=?').get(productId);
   if (!p) return;
   let after = p.stock, label = '';
+  let grams = 0, gramsAfter = null;
   if (variantId) {
     const v = db.prepare('SELECT stock, label_en FROM product_variants WHERE id=?').get(Number(variantId));
     if (v) { after = v.stock; label = v.label_en || ''; }
+    const bs = bulkSize(variantId);
+    if (bs) { after = Math.floor(bs.bulk.g / bs.packG); grams = Math.round(Number(qtyChange) * bs.packG); gramsAfter = bs.bulk.g; }
   }
-  db.prepare('INSERT INTO stock_moves(product_id,product_name,qty_change,stock_after,reason,ref,by_user,variant_id,variant_label) VALUES(?,?,?,?,?,?,?,?,?)')
+  db.prepare('INSERT INTO stock_moves(product_id,product_name,qty_change,stock_after,reason,ref,by_user,variant_id,variant_label,grams,grams_after) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
     .run(productId, p.name_en, qtyChange, after, String(reason), String(ref || ''), String(byUser || ''),
-         variantId ? Number(variantId) : null, label);
+         variantId ? Number(variantId) : null, label, grams, gramsAfter);
 }
 function newReferralCode() {
   for (let i = 0; i < 20; i++) {
@@ -1349,14 +1469,15 @@ const queries = {
   variantByCode: (code) => variantByCode(code),
   addVariant: (productId, b) => {
     const info = db.prepare(`INSERT INTO product_variants
-      (product_id,label_en,label_ar,price,discount_price,cost,stock,min_stock,sku,barcode,sort_order,is_active,gbp_price,gbp_sale,uk_stock)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      (product_id,label_en,label_ar,price,discount_price,cost,stock,min_stock,sku,barcode,sort_order,is_active,gbp_price,gbp_sale,uk_stock,pack_g)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         Number(productId), String(b.label_en || '').slice(0, 60), String(b.label_ar || '').slice(0, 60),
         Number(b.price) || 0, Number(b.discount_price) || 0, Number(b.cost) || 0,
         Math.max(0, Math.trunc(Number(b.stock) || 0)), Math.max(0, Math.trunc(Number(b.min_stock) || 0)),
         String(b.sku || '').slice(0, 60),
         String(b.barcode || '').slice(0, 60), Number(b.sort_order) || 0, b.is_active === false ? 0 : 1,
-        Number(b.gbp_price) || 0, Number(b.gbp_sale) || 0, Math.max(0, Math.trunc(Number(b.uk_stock) || 0)));
+        Number(b.gbp_price) || 0, Number(b.gbp_sale) || 0, Math.max(0, Math.trunc(Number(b.uk_stock) || 0)),
+        Math.max(0, Math.round(Number(b.pack_g) || 0)));
     return info.lastInsertRowid;
   },
   updateVariant: (id, b) => {
@@ -1364,7 +1485,7 @@ const queries = {
     if (!cur) return false;
     const pick = (k, fallback) => (b[k] === undefined ? fallback : b[k]);
     db.prepare(`UPDATE product_variants SET label_en=?,label_ar=?,price=?,discount_price=?,cost=?,stock=?,min_stock=?,
-      sku=?,barcode=?,sort_order=?,is_active=?,gbp_price=?,gbp_sale=?,uk_stock=? WHERE id=?`).run(
+      sku=?,barcode=?,sort_order=?,is_active=?,gbp_price=?,gbp_sale=?,uk_stock=?,pack_g=? WHERE id=?`).run(
         String(pick('label_en', cur.label_en) || '').slice(0, 60),
         String(pick('label_ar', cur.label_ar) || '').slice(0, 60),
         Number(pick('price', cur.price)) || 0,
@@ -1379,6 +1500,7 @@ const queries = {
         Number(pick('gbp_price', cur.gbp_price)) || 0,
         Number(pick('gbp_sale', cur.gbp_sale)) || 0,
         Math.max(0, Math.trunc(Number(pick('uk_stock', cur.uk_stock)) || 0)),
+        Math.max(0, Math.round(Number(pick('pack_g', cur.pack_g)) || 0)),
         Number(id));
     return true;
   },
@@ -1690,4 +1812,4 @@ const queries = {
   zoneById:    (id) => db.prepare('SELECT * FROM delivery_zones WHERE id=?').get(id),
 };
 
-module.exports = { saleOf, nowUtc, db, DB_PATH, DATA_DIR, queries, getSetting, setSetting, rowToProduct, DEFAULT_SETTINGS, hashPassword, verifyPassword, ALL_PERMS, logMove, nextPoNumber, logAct, newReferralCode, deleteCustomerData, recordInvestorSalesForOrder, reverseInvestorSalesForOrder, variantById, variantByCode, r2 };
+module.exports = { bulkOf, bulkSize, stockOf, moveStock, moveBulk, saleOf, nowUtc, db, DB_PATH, DATA_DIR, queries, getSetting, setSetting, rowToProduct, DEFAULT_SETTINGS, hashPassword, verifyPassword, ALL_PERMS, logMove, nextPoNumber, logAct, newReferralCode, deleteCustomerData, recordInvestorSalesForOrder, reverseInvestorSalesForOrder, variantById, variantByCode, r2 };

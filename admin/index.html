@@ -229,6 +229,12 @@ tr:hover td{background:#fcfaf3}
 .tbl-wrap td .tag{white-space:nowrap}
 @media(max-width:1280px){.tbl-wrap td .tag,.stock-pill{white-space:normal}.tbl-wrap .row-actions{flex-wrap:wrap;gap:4px}.tbl-wrap .row-actions .btn-sm{padding-left:9px;padding-right:9px}
   .tbl-wrap th,.tbl-wrap td{padding-left:10px;padding-right:10px}}
+.bulk-on{display:flex;gap:10px;align-items:flex-start;padding:12px 14px;border:1.5px solid var(--border);border-radius:10px;background:#fff;margin-bottom:14px;cursor:pointer}
+.bulk-on.on{border-color:#1c7d4a;background:#eef7f0}.bulk-on input{width:20px;height:20px;margin-top:2px;flex:none}
+.bulk-box{border:1.5px solid var(--border);border-radius:12px;padding:16px;background:#fff;margin-bottom:14px}
+.bulk-now{font-family:'Playfair Display',serif;font-size:2rem;font-weight:700;color:var(--green-800,#0b3d24);line-height:1.1}
+.bulk-add{display:flex;gap:6px;align-items:center}.bulk-add input{width:80px!important;min-width:0}@media(max-width:600px){.bulk-add input{width:62px!important}}
+.sz-can{font-weight:700;color:var(--success);font-size:.95rem;padding:10px 0}
 .stock-pill.in{color:var(--success)}.stock-pill.low{color:#d98012}.stock-pill.out{color:#9aa39c}
 .row-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:nowrap}
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
@@ -1572,6 +1578,7 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
         Add a size and customers choose it in the shop; leave this empty and the product is sold exactly as it is today,
         using the price and stock fields above. <b>Low-stock alert at</b> is left empty to use the shop-wide threshold.
       </p>
+      <div id="p_bulkBox"></div>
       <div id="p_sizeRows"></div>
       <button type="button" class="btn btn-outline btn-sm" id="p_addSize">+ Add a size</button>
       <div id="p_sizeNote" class="hint" style="margin-top:10px"></div>
@@ -3217,7 +3224,7 @@ function renderProducts(){
       <td class="hide-sm"><span class="tag green">${esc(cat?cat.name_en:p.cat)}</span></td>
       <td>${p.sale?`<b style="color:var(--danger)">${money(p.sale)}</b> <s style="color:var(--muted);font-size:.78rem">${money(p.price)}</s> <span class="tag red">-${Math.round((1-p.sale/p.price)*100)}%</span>`:`<b>${money(p.price)}</b>`}</td>
       <td class="hide-sm" style="color:var(--muted)">${money(p.cost||0)}</td>
-      <td>${stockPill(p.stock,p.minStock)}</td>
+      <td>${p.bulk&&p.bulk.on?(p.bulk.g<=0?'<span class="stock-pill out">Out of stock</span>':`<span class="stock-pill ${p.bulk.minG&&p.bulk.g<=p.bulk.minG?'low':'in'}">${bigTxt(p.bulk.g,p.bulk.unit==='l'?'L':'kg')}</span>`):stockPill(p.stock,p.minStock)}</td>
       <td class="hide-sm">${statusTag} ${badges}</td>
       <td><div class="row-actions">${editable?`<button class="btn btn-outline btn-sm" data-edit="${p.id}">Edit</button><button class="btn btn-outline btn-sm" data-hist="${p.id}" title="Stock history">🕘</button><button class="btn btn-danger btn-sm" data-del="${p.id}">Delete</button>`:'<span style="color:var(--muted);font-size:.8rem">View only</span>'}</div></td>
     </tr>`;
@@ -3261,7 +3268,11 @@ function openProdModal(p){
   $('#p_feat').checked=p?p.feat:false;$('#p_new').checked=p?!!p.isNew:false;$('#p_best').checked=p?!!p.bestsellerManual:false;$('#p_active').checked=p?p.active:true;
   PSIZES=p&&Array.isArray(p.variants)?p.variants.map(v=>({id:v.id,label_en:v.label_en,label_ar:v.label_ar,
     price:v.price,discount_price:v.discount_price||0,cost:v.cost||0,stock:v.stock,min_stock:v.minStock||0,
+    pack_g:v.packG||'',gbp_price:v.ukPrice||'',gbp_sale:v.ukSale||'',uk_stock:v.ukStock||0,
     sku:v.sku||'',barcode:v.barcode||'',is_active:v.active!==false})):[];
+  const bk=p&&p.bulk||{};
+  PBULK={on:!!bk.on,unit:bk.unit==='l'?'l':'kg',g:+bk.g||0,minKg:bk.minG?bk.minG/1000:'',cost:bk.cost||'',bags:'',per:'',setKg:''};
+  renderBulk();
   renderSizes();
   renderGallery();renderCodes();
   openModal('prodModal');
@@ -3271,6 +3282,53 @@ function openProdModal(p){
    The whole list is saved in one call when the product is saved. A size that has already been
    sold is switched off rather than deleted, so past sales keep pointing at something real. */
 let PSIZES=[];
+/* ---------- Bulk stock by weight (product form) ----------
+   One weight feeds every size: a 500g size takes 0.5 kg off each time it sells. The weight
+   changes (a delivery, a recount) are sent when the product is saved. */
+let PBULK={on:false,unit:'kg',g:0,minKg:'',cost:'',bags:'',per:'',setKg:''};
+const BU=()=>PBULK.unit==='l'?{big:'L',small:'ml',per:'litre',name:'Litres'}:{big:'kg',small:'g',per:'kg',name:'Kilograms'};
+const bigTxt=(g,u)=>(Math.round((+g||0)/100)/10).toLocaleString('en-US')+' '+(u||BU().big);
+function bulkAddNote(){
+  const add=(+PBULK.bags||0)*(+PBULK.per||0),u=BU(),el=$('#p_bulkAddNote');if(!el)return;
+  el.textContent=PBULK.setKg!==''?('The stock will be set to '+(+PBULK.setKg).toLocaleString('en-US')+' '+u.big+' when you save.')
+    :add?('+ '+add.toLocaleString('en-US')+' '+u.big+' will be added when you save.'):'';
+}
+function renderBulk(){
+  const box=$('#p_bulkBox');if(!box)return;const u=BU();
+  let h=`<label class="bulk-on${PBULK.on?' on':''}"><input type="checkbox" id="p_bulkOn"${PBULK.on?' checked':''}>
+    <span><b style="color:var(--green-800,#0b3d24)">Sell every size from one bulk stock</b><br>
+    <span style="font-size:.84rem;color:var(--muted)">Keep the stock as one weight (e.g. bags of 50 kg). Each sale takes its weight off — a 500g pack takes 0.5 kg. You no longer count packs per size.</span></span></label>`;
+  if(PBULK.on){
+    const per=+PBULK.per||0;
+    h+=`<div class="bulk-box">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:14px">
+        <div><div style="font-size:.78rem;font-weight:700;letter-spacing:.05em;color:var(--muted);text-transform:uppercase">Bulk stock now</div>
+          <div class="bulk-now">${bigTxt(PBULK.g)}</div>
+          <div style="font-size:.86rem;color:var(--muted)">${per>0?'= '+Math.floor(PBULK.g/(per*1000)).toLocaleString('en-US')+' bags of '+per+' '+u.big:'&nbsp;'}</div></div>
+        <div style="display:flex;gap:8px;align-items:center"><span style="font-size:.84rem;color:var(--muted)">Sold by</span>
+          <button type="button" class="btn btn-sm ${PBULK.unit==='kg'?'btn-primary':'btn-outline'}" data-bunit="kg">Kilograms</button>
+          <button type="button" class="btn btn-sm ${PBULK.unit==='l'?'btn-primary':'btn-outline'}" data-bunit="l">Litres</button></div>
+      </div>
+      <div class="grid2" style="gap:10px;margin-top:14px;align-items:end">
+        <div class="field" style="margin:0"><label>Add a delivery</label>
+          <div class="bulk-add"><input type="number" min="0" step="1" data-bk="bags" value="${esc(PBULK.bags)}" placeholder="2"><span style="color:var(--muted)">bags ×</span><input type="number" min="0" step="0.1" data-bk="per" value="${esc(PBULK.per)}" placeholder="50"><span style="color:var(--muted)">${u.big}</span></div></div>
+        <div class="field" style="margin:0"><label>Or set the exact amount you have (${u.big})</label><input type="number" min="0" step="0.1" data-bk="setKg" value="${esc(PBULK.setKg)}" placeholder="e.g. 2450"></div>
+        <div class="field" style="margin:0"><label>Cost per ${u.per} (GMD)</label><input type="number" min="0" step="1" data-bk="cost" value="${esc(PBULK.cost)}" placeholder="What one ${u.per} costs you"></div>
+        <div class="field" style="margin:0"><label>Low-stock alert at (${u.big})</label><input type="number" min="0" step="0.1" data-bk="minKg" value="${esc(PBULK.minKg)}" placeholder="e.g. 50"></div>
+      </div>
+      <div id="p_bulkAddNote" class="hint" style="margin-top:10px;color:#1c7d4a;font-weight:600"></div>
+    </div>`;
+  }
+  box.innerHTML=h;bulkAddNote();
+}
+if($('#p_bulkBox')){
+  $('#p_bulkBox').addEventListener('change',e=>{if(e.target.id==='p_bulkOn'){PBULK.on=e.target.checked;
+    if(PBULK.on&&PSIZES.length===0){PSIZES.push({label_en:'',label_ar:'',price:'',discount_price:'',cost:'',stock:0,min_stock:'',pack_g:'',sku:'',barcode:'',is_active:true});}
+    renderBulk();renderSizes();}});
+  $('#p_bulkBox').addEventListener('input',e=>{const k=e.target.dataset.bk;if(!k)return;PBULK[k]=e.target.value;
+    if(k==='cost')renderSizes(); else bulkAddNote();});
+  $('#p_bulkBox').addEventListener('click',e=>{const b=e.target.closest('[data-bunit]');if(b){PBULK.unit=b.dataset.bunit;renderBulk();renderSizes();}});
+}
 function renderSizes(){
   const box=$('#p_sizeRows');
   if(!PSIZES.length){
@@ -3282,9 +3340,11 @@ function renderSizes(){
         <div class="field" style="margin:0"><label>Size name (Arabic)</label><input data-sz="label_ar" data-i="${i}" dir="rtl" value="${esc(s.label_ar||'')}" placeholder="٥٠٠ جرام"></div>
         <div class="field" style="margin:0"><label>Price (GMD) *</label><input type="number" min="0" step="1" data-sz="price" data-i="${i}" value="${s.price||''}"></div>
         <div class="field" style="margin:0"><label>Sale price (GMD)</label><input type="number" min="0" step="1" data-sz="discount_price" data-i="${i}" value="${s.discount_price||''}" placeholder="Optional"></div>
-        <div class="field" style="margin:0"><label>Cost price (GMD)</label><input type="number" min="0" step="1" data-sz="cost" data-i="${i}" value="${s.cost||''}" placeholder="What you paid"></div>
+        <div class="field" style="margin:0"><label>Cost price (GMD)</label><input type="number" min="0" step="1" data-sz="cost" data-i="${i}" value="${s.cost||''}" placeholder="${PBULK.on&&+PBULK.cost&&+s.pack_g?'Auto: '+Math.round(+PBULK.cost*s.pack_g/1000):'What you paid'}"></div>
+        ${PBULK.on?`<div class="field" style="margin:0"><label>Weight of this size (${BU().small}) *</label><input type="number" min="1" step="1" data-sz="pack_g" data-i="${i}" value="${s.pack_g||''}" placeholder="e.g. 500 for 500${BU().small}"></div>
+        <div class="field" style="margin:0"><label>Can sell now</label><div class="sz-can" data-szcan="${i}">${+s.pack_g>0?Math.floor(PBULK.g/s.pack_g).toLocaleString('en-US')+' packs':'—'}</div></div>`:`
         <div class="field" style="margin:0"><label>Stock *</label><input type="number" min="0" step="1" data-sz="stock" data-i="${i}" value="${s.stock||0}"></div>
-        <div class="field" style="margin:0"><label>Low-stock alert at</label><input type="number" min="0" step="1" data-sz="min_stock" data-i="${i}" value="${s.min_stock||''}" placeholder="Shop default" title="Warn when this size drops to this many. Leave empty to use the shop-wide threshold."></div>
+        <div class="field" style="margin:0"><label>Low-stock alert at</label><input type="number" min="0" step="1" data-sz="min_stock" data-i="${i}" value="${s.min_stock||''}" placeholder="Shop default" title="Warn when this size drops to this many. Leave empty to use the shop-wide threshold."></div>`}
         <div class="field" style="margin:0"><label>UK price (£)</label><input type="number" min="0" step="0.01" data-sz="gbp_price" data-i="${i}" value="${s.gbp_price||''}" placeholder="Leave empty = not sold in UK"></div>
         <div class="field" style="margin:0"><label>UK sale price (£)</label><input type="number" min="0" step="0.01" data-sz="gbp_sale" data-i="${i}" value="${s.gbp_sale||''}" placeholder="Optional"></div>
         <div class="field" style="margin:0"><label>UK stock</label><input type="number" min="0" step="1" data-sz="uk_stock" data-i="${i}" value="${s.uk_stock||0}" title="How many your UK partner is holding"></div>
@@ -3316,7 +3376,7 @@ function applySizedMode(sized){
   if(sized){ if(!$('#p_price').value)$('#p_price').value='0'; if(!$('#p_stock').value)$('#p_stock').value='0'; }
 }
 $('#p_addSize').onclick=()=>{
-  PSIZES.push({label_en:'',label_ar:'',price:'',discount_price:'',cost:'',stock:0,min_stock:'',sku:'',barcode:'',is_active:true});
+  PSIZES.push({label_en:'',label_ar:'',price:'',discount_price:'',cost:'',stock:0,min_stock:'',pack_g:'',sku:'',barcode:'',is_active:true});
   renderSizes();
   const rows=$('#p_sizeRows').querySelectorAll('[data-sz="label_en"]');
   if(rows.length)rows[rows.length-1].focus();
@@ -3326,6 +3386,7 @@ $('#p_sizeRows').addEventListener('input',e=>{
   const el=e.target,f=el.dataset.sz;if(!f)return;
   const i=+el.dataset.i;if(!PSIZES[i])return;
   PSIZES[i][f]=el.type==='checkbox'?el.checked:el.value;
+  if(f==='pack_g'){const c=$('[data-szcan="'+i+'"]');if(c)c.textContent=+el.value>0?Math.floor(PBULK.g/el.value).toLocaleString('en-US')+' packs':'—';}
 });
 $('#p_sizeRows').addEventListener('change',e=>{
   const el=e.target;if(el.dataset.sz!=='is_active')return;
@@ -3745,7 +3806,15 @@ $('#prodForm').onsubmit=async e=>{
     stock:Math.max(0,Math.trunc(+s.stock||0)),min_stock:Math.max(0,Math.trunc(+s.min_stock||0)),
     sku:String(s.sku||'').trim(),barcode:String(s.barcode||'').trim(),
     gbp_price:+s.gbp_price||0, gbp_sale:+s.gbp_sale||0, uk_stock:Math.max(0,Math.trunc(+s.uk_stock||0)),
+    pack_g:Math.max(0,Math.round(+s.pack_g||0)),
     is_active:s.is_active!==false}));
+  if(PBULK.on){
+    if(!sizes.length){toast('Add the sizes you sell from the bulk stock, e.g. 100g, 500g, 1kg');return;}
+    const noW=sizes.find(s=>s.is_active&&!(s.pack_g>0));
+    if(noW){toast('Size "'+(noW.label_en||'?')+'" needs its weight — e.g. 500 for a 500'+BU().small+' pack');return;}
+    sizes.forEach(s=>delete s.stock);
+  }
+  const bulk={on:PBULK.on,unit:PBULK.unit,min_g:Math.round((+PBULK.minKg||0)*1000),cost:+PBULK.cost||0};
   for(const s of sizes){
     if(!s.label_en){toast('Every size needs a name, e.g. 500g');return;}
     if(!(s.price>0)){toast('Size "'+s.label_en+'" needs a price above zero');return;}
@@ -3756,7 +3825,13 @@ $('#prodForm').onsubmit=async e=>{
     let pid=id;
     if(id)await api('/admin/products/'+id,{method:'PATCH',body:JSON.stringify(body)});
     else{const created=await api('/admin/products',{method:'POST',body:JSON.stringify(body)});pid=created.id;}
-    if(pid&&(sizes.length||id))await api('/admin/products/'+pid+'/variants',{method:'PUT',body:JSON.stringify({sizes})});
+    if(pid&&(sizes.length||id))await api('/admin/products/'+pid+'/variants',{method:'PUT',body:JSON.stringify({sizes,bulk})});
+    // the weight itself: a recount wins over a delivery typed in the same save
+    if(pid&&PBULK.on){
+      if(PBULK.setKg!=='')await api('/admin/products/'+pid+'/bulk',{method:'POST',body:JSON.stringify({mode:'set',kg:+PBULK.setKg||0,note:'counted'})});
+      else{const add=(+PBULK.bags||0)*(+PBULK.per||0);
+        if(add)await api('/admin/products/'+pid+'/bulk',{method:'POST',body:JSON.stringify({kg:add,reason:'purchase',note:(+PBULK.bags)+' bags × '+(+PBULK.per)+' '+BU().big})});}
+    }
     closeModal('prodModal');toast(id?'Product updated':'Product added');await loadAll();
   }catch(err){toast(err.message);}
 };
@@ -4178,8 +4253,10 @@ function renderLedger(){
   $('#ledgerRows').innerHTML=list.map(m=>`<tr>
     <td style="white-space:nowrap;font-size:.8rem;color:var(--muted)">${(m.created_at||'').slice(0,16)}</td>
     <td style="font-weight:600">${esc(m.product_name||('#'+m.product_id))}</td>
-    <td class="${m.qty_change>0?'mv-pos':'mv-neg'}">${m.qty_change>0?'+':''}${m.qty_change}</td>
-    <td class="hide-sm">${m.stock_after}</td>
+    ${(()=>{if(m.grams_after==null)return `<td class="${m.qty_change>0?'mv-pos':'mv-neg'}">${m.qty_change>0?'+':''}${m.qty_change}${m.variant_label?' <span style="color:var(--muted);font-weight:400">'+esc(m.variant_label)+'</span>':''}</td><td class="hide-sm">${m.stock_after}</td>`;
+      const pr=(typeof PRODUCTS!=='undefined'&&PRODUCTS||[]).find(x=>x.id===m.product_id),u=pr&&pr.bulk&&pr.bulk.unit==='l'?'L':'kg';
+      const g=+m.grams||0,kg=(g>0?'+':'−')+(Math.abs(g)/1000).toLocaleString('en-US',{maximumFractionDigits:3})+' '+u;
+      return `<td class="${g>0?'mv-pos':'mv-neg'}">${kg}${m.variant_label?' <span style="color:var(--muted);font-weight:400">('+Math.abs(m.qty_change)+' × '+esc(m.variant_label)+')</span>':''}</td><td class="hide-sm">${bigTxt(m.grams_after,u)}</td>`;})()}
     <td><span class="tag ${MV_TAG[m.reason]||'grey'}">${MV_LABEL[m.reason]||m.reason}</span></td>
     <td class="hide-sm" style="color:var(--muted);font-size:.82rem">${esc(m.ref||'')}</td>
     <td class="hide-sm" style="color:var(--muted);font-size:.82rem">${esc(m.by_user||'—')}</td>

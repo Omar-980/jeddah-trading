@@ -9,7 +9,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { saleOf, nowUtc, db, DB_PATH, queries, getSetting, setSetting, hashPassword, verifyPassword, ALL_PERMS, logMove, nextPoNumber, logAct, newReferralCode, deleteCustomerData, recordInvestorSalesForOrder, reverseInvestorSalesForOrder, variantById, variantByCode, r2 } = require('./db');
+const { bulkOf, bulkSize, stockOf, moveStock, moveBulk, saleOf, nowUtc, db, DB_PATH, queries, getSetting, setSetting, hashPassword, verifyPassword, ALL_PERMS, logMove, nextPoNumber, logAct, newReferralCode, deleteCustomerData, recordInvestorSalesForOrder, reverseInvestorSalesForOrder, variantById, variantByCode, r2 } = require('./db');
 
 const PORT = process.env.PORT || 3000;
 // The shop's real address. Visits to Render's *.onrender.com address are sent here.
@@ -417,12 +417,8 @@ function resolveSaleItems(raw, market) {
 // A UK order moves the UK count — the partner's shelf in Britain — and never the shop's own.
 function decrementStockForItems(items, reason, ref, byUser, market) {
   const uk = market === 'uk';
-  const decP = db.prepare(uk ? 'UPDATE products SET uk_stock = MAX(0, uk_stock - ?) WHERE id=?'
-                             : 'UPDATE products SET stock = MAX(0, stock - ?) WHERE id=?');
-  const decV = db.prepare(uk ? 'UPDATE product_variants SET uk_stock = MAX(0, uk_stock - ?) WHERE id=?'
-                             : 'UPDATE product_variants SET stock = MAX(0, stock - ?) WHERE id=?');
   for (const it of items) {
-    if (it.variantId) decV.run(it.qty, it.variantId); else decP.run(it.qty, it.id);
+    moveStock(it.id, it.variantId || null, -it.qty, uk);   // a bulk size takes its weight off the bag
     logMove(it.id, -it.qty, uk ? (reason + '_uk') : reason, ref, byUser || '', it.variantId || null);
   }
 }
@@ -697,6 +693,23 @@ function resellerOrderView(o) {
     created_at: o.created_at, delivered_at: o.delivered_at || null,
   };
 }
+/* Can these lines be sent from stock? Lines of the same size add up, and all sizes of a bulk
+   product add up by weight, because they come out of one bag. Returns the first line that
+   can't be covered, with what is left of it, or null. */
+function stockShortfall(items) {
+  const needQ = {}, needG = {};
+  for (const it of items) {
+    const bs = it.variantId ? bulkSize(it.variantId) : null;
+    if (bs) needG[bs.pid] = (needG[bs.pid] || 0) + it.qty * bs.packG;
+    else { const k = it.id + ':' + (it.variantId || 0); needQ[k] = (needQ[k] || 0) + it.qty; }
+  }
+  for (const it of items) {
+    const bs = it.variantId ? bulkSize(it.variantId) : null;
+    const left = stockOf(it.id, it.variantId || null);
+    if (bs ? bs.bulk.g < needG[bs.pid] : left < needQ[it.id + ':' + (it.variantId || 0)]) return { it, left };
+  }
+  return null;
+}
 async function createResellerOrder(rs, b) {
   const ref = String(b.reference || '').trim().slice(0, 80);
   if (!ref) return { status: 400, body: { error: 'reference is required — your own order id' } };
@@ -708,11 +721,9 @@ async function createResellerOrder(rs, b) {
   const { items, subtotal } = resellerItems(b.items, rs);
   if (!items.length) return { status: 400, body: { error: 'No valid items — check product_id / variant_id' } };
   // Stock: the order is only accepted if we can send it.
-  for (const it of items) {
-    const row = it.variantId ? db.prepare('SELECT stock s FROM product_variants WHERE id=?').get(it.variantId)
-                             : db.prepare('SELECT stock s FROM products WHERE id=?').get(it.id);
-    const left = row ? Number(row.s) || 0 : 0;
-    if (left < it.qty) return { status: 409, body: { error: `Only ${left} of ${it.name}${it.variant_label ? ' — ' + it.variant_label : ''} in stock`, code: 'out_of_stock', product_id: it.id, variant_id: it.variantId || null } };
+  { const short = stockShortfall(items);
+    const it = short && short.it, left = short && short.left;
+    if (short) return { status: 409, body: { error: `Only ${left} of ${it.name}${it.variant_label ? ' — ' + it.variant_label : ''} in stock`, code: 'out_of_stock', product_id: it.id, variant_id: it.variantId || null } };
   }
   const d = b.delivery || {};
   const del = await resellerDelivery(d);
@@ -744,11 +755,7 @@ async function createResellerOrder(rs, b) {
    the stock back. All checks happen before anything is written, inside one transaction, and
    the same ref + reason twice changes nothing the second time. */
 function partnerStockLevels(items) {
-  return items.map(it => {
-    const row = it.variantId ? db.prepare('SELECT stock s FROM product_variants WHERE id=?').get(it.variantId)
-                             : db.prepare('SELECT stock s FROM products WHERE id=?').get(it.id);
-    return { id: it.id, variant_id: it.variantId || 0, stock: Math.max(0, Number(row && row.s) || 0) };
-  });
+  return items.map(it => ({ id: it.id, variant_id: it.variantId || 0, stock: stockOf(it.id, it.variantId || null) }));
 }
 function partnerStock(rs, b, actor) {
   const ref = String(b.ref || '').trim().slice(0, 80);
@@ -779,14 +786,11 @@ function partnerStock(rs, b, actor) {
     if (!one) return { status: 400, body: { ok: false, error: `Unknown product ${i && i.id}` + (Number(i && i.variant_id) ? ` size ${i.variant_id}` : '') + ' (a product with sizes needs its variant_id)' } };
     want.push(one);
   }
-  // The same product twice in one request counts once against its stock.
-  const need = {};
-  for (const it of want) { const k = it.id + ':' + (it.variantId || 0); need[k] = (need[k] || 0) + it.qty; }
-  for (const it of want) {
-    const left = partnerStockLevels([it])[0].stock;
-    if (left < need[it.id + ':' + (it.variantId || 0)])
-      return { status: 409, body: { ok: false, error: `Not enough stock for ${it.name}${it.variant_label ? ' ' + it.variant_label : ''}`, id: it.id, variant_id: it.variantId || 0, stock: left } };
-  }
+  // The same product twice in one request counts once against its stock (and the sizes of a
+  // bulk product all count against its one weight).
+  { const short = stockShortfall(want);
+    if (short) { const it = short.it;
+      return { status: 409, body: { ok: false, error: `Not enough stock for ${it.name}${it.variant_label ? ' ' + it.variant_label : ''}`, id: it.id, variant_id: it.variantId || 0, stock: short.left } }; } }
   const subtotal = r2(want.reduce((s, it) => s + it.line, 0));
   const orderNumber = nextOrderNumber();
   db.exec('BEGIN');
@@ -1019,10 +1023,7 @@ async function changeOrderStatus(id, b, actor, base) {
         // ...and back to the right country: a UK order's goods return to the partner's
         // shelf in Britain, never to the shop in Banjul.
         const ukOrder = cur.market === 'uk';
-        if (it.variantId) db.prepare(ukOrder ? 'UPDATE product_variants SET uk_stock = uk_stock + ? WHERE id=?'
-                                             : 'UPDATE product_variants SET stock = stock + ? WHERE id=?').run(it.qty || 0, it.variantId);
-        else db.prepare(ukOrder ? 'UPDATE products SET uk_stock = uk_stock + ? WHERE id=?'
-                                : 'UPDATE products SET stock = stock + ? WHERE id=?').run(it.qty || 0, it.id);
+        moveStock(it.id, it.variantId || null, it.qty || 0, ukOrder);   // bulk sizes: the weight goes back in the bag
         logMove(it.id, it.qty || 0, (nextStatus === 'returned' ? 'return' : nextStatus) + (ukOrder ? '_uk' : ''), cur.order_number, actor, it.variantId || null);
       });
     } catch {}
@@ -1191,8 +1192,7 @@ async function editOrderItems(id, b, actor, preview) {
   // Write it all.
   const by = String(actor || '');
   for (const { it, d } of deltas) {
-    if (it.variantId) db.prepare(`UPDATE product_variants SET ${uk ? 'uk_stock' : 'stock'} = MAX(0, ${uk ? 'uk_stock' : 'stock'} - ?) WHERE id=?`).run(d, it.variantId);
-    else db.prepare(`UPDATE products SET ${uk ? 'uk_stock' : 'stock'} = MAX(0, ${uk ? 'uk_stock' : 'stock'} - ?) WHERE id=?`).run(d, it.id);
+    moveStock(it.id, it.variantId || null, -d, uk);
     logMove(it.id, -d, uk ? 'order_edit_uk' : 'order_edit', o.order_number, by, it.variantId || null);
   }
   if (!uk) { reverseInvestorSalesForOrder(o.id); recordInvestorSalesForOrder(o.id, o.order_number, items); }
@@ -2128,7 +2128,7 @@ async function api(req, res, url) {
       const lowSizes = db.prepare(
         `SELECT p.name_en, v.label_en, v.stock, v.min_stock FROM product_variants v
          JOIN products p ON p.id = v.product_id
-         WHERE p.is_active=1 AND v.is_active=1 AND v.stock>0 AND v.stock <= (CASE WHEN v.min_stock>0 THEN v.min_stock ELSE ? END)
+         WHERE p.is_active=1 AND v.is_active=1 AND NOT (COALESCE(p.bulk_mode,0)=1 AND v.pack_g>0) AND v.stock>0 AND v.stock <= (CASE WHEN v.min_stock>0 THEN v.min_stock ELSE ? END)
          ORDER BY v.stock ASC`).all(threshold)
         .map(v => ({ name_en: v.name_en + ' · ' + v.label_en, stock: v.stock, min: v.min_stock>0?v.min_stock:threshold }));
       lowStockItems.push(...lowSizes);
@@ -2138,7 +2138,16 @@ async function api(req, res, url) {
       outItems.push(...db.prepare(
         `SELECT p.name_en || ' · ' || v.label_en AS name_en, v.stock FROM product_variants v
          JOIN products p ON p.id = v.product_id
-         WHERE p.is_active=1 AND v.is_active=1 AND v.stock<=0`).all());
+         WHERE p.is_active=1 AND v.is_active=1 AND NOT (COALESCE(p.bulk_mode,0)=1 AND v.pack_g>0) AND v.stock<=0`).all());
+      // Bulk products are judged by their weight: "Black Seeds · 40 kg left (min 50 kg)".
+      const bulkRows = db.prepare("SELECT id, name_en, bulk_g, bulk_min_g, bulk_unit FROM products WHERE is_active=1 AND bulk_mode=1").all();
+      const kgTxt = (g, u) => (Math.round(g / 100) / 10).toLocaleString('en-US') + ' ' + (u === 'l' ? 'L' : 'kg');
+      for (const b of bulkRows) {
+        const minPack = db.prepare('SELECT MIN(pack_g) m FROM product_variants WHERE product_id=? AND is_active=1 AND pack_g>0').get(b.id).m || 1;
+        if (b.bulk_g < minPack) outItems.push({ name_en: b.name_en, stock: 0 });
+        else if (b.bulk_min_g > 0 && b.bulk_g <= b.bulk_min_g)
+          lowStockItems.unshift({ name_en: b.name_en, stock: kgTxt(b.bulk_g, b.bulk_unit), min: kgTxt(b.bulk_min_g, b.bulk_unit) });
+      }
       // Items expiring within 60 days (only those that carry an expiry date).
       const expiringItems = db.prepare("SELECT name_en, expiry_date FROM products WHERE is_active=1 AND expiry_date IS NOT NULL AND expiry_date!='' AND date(expiry_date) <= date('now','+60 days') ORDER BY expiry_date ASC").all()
         .map(p => ({ name_en: p.name_en, expiry: p.expiry_date }));
@@ -2166,7 +2175,7 @@ async function api(req, res, url) {
     }
 
     // ---- PRODUCTS ----
-    if (r[1] === 'products' && method === 'GET') return send(res, 200, { products: queries.allProducts() });
+    if (r[1] === 'products' && !r[2] && method === 'GET') return send(res, 200, { products: queries.allProducts() });
     if (r[1] === 'categories' && method === 'GET') return send(res, 200, { categories: queries.allCategories() });
 
     /* Original photo files still on disk ------------------------------------------------
@@ -2200,7 +2209,7 @@ async function api(req, res, url) {
       return send(res, 200, { originals: spare.slice(0, 600), inUse: used.size });
     }
 
-    if (r[1] === 'products' && method === 'POST') {
+    if (r[1] === 'products' && !r[2] && method === 'POST') {
       if (!requirePerm(req, res, 'products')) return;
       const b = await readBody(req);
       let gallery = [];
@@ -2248,6 +2257,22 @@ async function api(req, res, url) {
       const body = await readBody(req);
       const incoming = Array.isArray(body.sizes) ? body.sizes : [];
 
+      // Bulk by weight: one stock for every size. Switching it on never touches the per-size
+      // counts (they come back if it is switched off); the weight itself is set on its own route.
+      const bk = body.bulk && typeof body.bulk === 'object' ? body.bulk : null;
+      const bulkOn = bk ? !!bk.on : !!bulkOf(pid);
+      if (bulkOn) for (const s of incoming) {
+        if (s.is_active !== false && !(Number(s.pack_g) > 0))
+          return send(res, 400, { error: `Size "${s.label_en || ''}" needs its weight — e.g. 500 for a 500g pack` });
+      }
+      if (bk) {
+        db.prepare("UPDATE products SET bulk_mode=?, bulk_unit=?, bulk_min_g=?, bulk_cost=?, updated_at=datetime('now') WHERE id=?")
+          .run(bk.on ? 1 : 0, bk.unit === 'l' ? 'l' : 'kg', Math.max(0, Math.round(Number(bk.min_g) || 0)), Math.max(0, Number(bk.cost) || 0), pid);
+      }
+      if (bulkOn) for (const s of incoming) {
+        delete s.stock;                                  // packs are worked out from the weight
+        if (!(Number(s.cost) > 0) && Number(bk && bk.cost) > 0) s.cost = r2(Number(bk.cost) * Number(s.pack_g) / 1000);
+      }
       // Reject sizes that are obviously unusable rather than silently saving a broken price list.
       for (const s of incoming) {
         if (!String(s.label_en || '').trim()) return send(res, 400, { error: 'Every size needs a name, e.g. 500g' });
@@ -2275,7 +2300,7 @@ async function api(req, res, url) {
           const before = existing.find(e => e.id === id);
           queries.updateVariant(id, payload);
           const newStock = Math.max(0, Math.trunc(Number(payload.stock) || 0));
-          if (newStock !== before.stock)
+          if (payload.stock !== undefined && newStock !== before.stock)
             logMove(pid, newStock - before.stock, 'manual', 'size edited in product form', me.username, id);
         } else {
           const newId = queries.addVariant(pid, payload);
@@ -2286,6 +2311,21 @@ async function api(req, res, url) {
       logAct(me.username, 'product_sizes', `${prod.name_en}: ${incoming.length} size(s)`);
       return send(res, 200, { ok: true, variants: queries.variantsOf(pid) });
     }
+    // A bulk product's weight: add a delivery ("2 bags × 50 kg") or set what was counted.
+    if (r[1] === 'products' && r[2] && r[3] === 'bulk' && method === 'POST') {
+      if (!requirePerm(req, res, 'products')) return;
+      const pid = Number(r[2]);
+      const bk = bulkOf(pid);
+      if (!bk) return send(res, 400, { error: 'Switch on "Sell every size from one bulk stock" and save the product first' });
+      const bb = await readBody(req);
+      const g = Math.round((Number(bb.kg) || 0) * 1000);
+      if (bb.mode === 'set') { if (g < 0) return send(res, 400, { error: 'Enter the weight you have' }); }
+      else if (!g) return send(res, 400, { error: 'Enter how much to add or remove' });
+      const reason = ['purchase', 'count', 'damaged', 'expired', 'adjustment', 'return'].includes(bb.reason) ? bb.reason : (bb.mode === 'set' ? 'count' : (g > 0 ? 'purchase' : 'adjustment'));
+      const next = moveBulk(pid, bb.mode === 'set' ? g - bk.g : g, reason, String(bb.note || '').slice(0, 120), me.username);
+      logAct(me.username, 'bulk_stock', `#${pid} ${bb.mode === 'set' ? 'set to' : (g > 0 ? 'added' : 'removed')} ${Math.abs(bb.mode === 'set' ? g : g) / 1000} ${bk.unit}`);
+      return send(res, 200, { ok: true, g: next, unit: bk.unit, variants: queries.variantsOf(pid) });
+    }
     // Adjust one size's stock from the Inventory screen.
     if (r[1] === 'variants' && r[2] && r[3] === 'adjust' && method === 'POST') {
       if (!requirePerm(req, res, 'products')) return;
@@ -2295,6 +2335,13 @@ async function api(req, res, url) {
       const next = bb.mode === 'set'
         ? Math.max(0, Math.trunc(Number(bb.qty) || 0))
         : Math.max(0, v.stock + Math.trunc(Number(bb.qty) || 0));
+      if (bulkSize(v.id)) {
+        // "Remove 2 × 500g (damaged)" takes 1 kg off the bag; "set" sets the bag to that many packs' weight
+        if (bb.mode === 'set') moveBulk(v.productId, next * v.packG - bulkOf(v.productId).g, bb.reason || 'count', String(bb.note || '').slice(0, 120), me.username);
+        else { moveStock(v.productId, v.id, next - v.stock, false);
+               if (next !== v.stock) logMove(v.productId, next - v.stock, String(bb.reason || 'adjustment').slice(0, 30), String(bb.note || '').slice(0, 120), me.username, v.id); }
+        return send(res, 200, { ok: true, stock: stockOf(v.productId, v.id) });
+      }
       db.prepare('UPDATE product_variants SET stock=? WHERE id=?').run(next, v.id);
       if (next !== v.stock)
         logMove(v.productId, next - v.stock, String(bb.reason || 'adjustment').slice(0, 30), String(bb.note || '').slice(0, 120), me.username, v.id);
@@ -2556,7 +2603,9 @@ async function api(req, res, url) {
         if (!variant || variant.productId !== p.id) return send(res, 400, { error: 'That size does not belong to this product' });
       }
       const qty = Math.max(1, Math.trunc(Number(b.qty_funded) || 0));
-      const cost = Number(b.cost_per_unit) || (variant ? variant.cost : p.cost) || 0;
+      // A stake in a whole bulk product is counted in kg (or litres), so its cost is the cost per kg.
+      const bkInv = !variant && bulkOf(p.id);
+      const cost = Number(b.cost_per_unit) || (variant ? variant.cost : (bkInv ? bkInv.cost : p.cost)) || 0;
       if (cost <= 0) return send(res, 400, { error: 'Enter the cost price per unit' });
       const pct = Math.min(95, Math.max(5, Number(b.investor_pct) || 50));
       const sellRef = variant ? (variant.sale || variant.price) : (p.sale || p.price);
