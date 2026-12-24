@@ -80,6 +80,28 @@ a{color:inherit}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;font-size:.92rem;padding:11px 18px;border-radius:10px;transition:all .2s;min-height:44px}
 .btn-primary{background:var(--green-700);color:#fff}.btn-primary:hover{background:var(--green-600)}
 .btn-gold{background:linear-gradient(135deg,var(--gold-500),var(--gold-600));color:#3a2e07}
+/* Goods loan: one line per product and size, all saved as one loan */
+.ln-items{grid-column:1/-1;border:1.5px solid var(--border);border-radius:12px;padding:12px;background:#fff}
+.ln-it-head,.ln-it{display:grid;grid-template-columns:minmax(0,1fr) 74px 96px 90px 34px;gap:8px;align-items:center}
+.ln-it-head{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;padding:0 2px 6px}
+.ln-it{padding:6px 0;border-top:1px solid var(--border)}
+.ln-it select,.ln-it input{width:100%;min-width:0;padding:9px 10px;border:1.5px solid var(--border);border-radius:9px;font:inherit;font-size:.88rem;background:#fff}
+.ln-it .tot{font-weight:700;text-align:end;white-space:nowrap}
+.ln-it label{display:block;margin:0}.ln-it label small{display:none}
+.ln-it .x{border:0;background:none;color:var(--danger);font-size:1.15rem;cursor:pointer;padding:6px}
+.ln-it-add{margin-top:8px;border-style:dashed}
+.ln-it-tot{display:flex;justify-content:space-between;align-items:center;background:var(--cream,#faf6ee);border-radius:10px;padding:10px 14px;margin-top:10px}
+.ln-it-tot b{font-size:1.25rem}
+@media(max-width:640px){
+  .ln-it-head{display:none}
+  .ln-it{grid-template-columns:1fr 1fr auto;grid-template-areas:"p p x" "q pr t";row-gap:6px;align-items:end}
+  .ln-it label small{display:block;font-size:.7rem;color:var(--muted);font-weight:600;margin-bottom:3px}
+  .ln-it .tot{padding-bottom:10px}
+  .ln-it .p{grid-area:p}.ln-it .q{grid-area:q}.ln-it .pr{grid-area:pr}.ln-it .tot{grid-area:t;text-align:start}.ln-it .x{grid-area:x}
+}
+.lr-row{display:grid;grid-template-columns:minmax(0,1fr) 60px 84px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);font-size:.88rem}
+.lr-row input{width:100%;padding:8px 9px;border:1.5px solid var(--border);border-radius:8px;font:inherit}
+.lr-head{font-size:.7rem;text-transform:uppercase;color:var(--muted);font-weight:700}
 .btn-outline{background:#fff;border:1.5px solid var(--border);color:var(--green-800)}.btn-outline:hover{border-color:var(--green-600)}
 .btn-danger{background:#fff;border:1.5px solid #e8c4c0;color:var(--danger)}.btn-danger:hover{background:#fdf0ef}
 .btn-success{background:var(--success);color:#fff}
@@ -1145,9 +1167,13 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
             <div class="field"><label>Type</label><select id="ln_kind"><option value="cash">Cash</option><option value="product">Products (moves stock)</option></select></div>
             <div class="field" id="ln_name_wrap"><label>Name *</label><input id="ln_name" placeholder="Person or company"></div>
             <div class="field" id="ln_phone_wrap"><label>Phone</label><input id="ln_phone" dir="ltr" placeholder="+220 …"></div>
-            <div class="field" id="ln_prod_wrap" style="display:none"><label>Product</label><select id="ln_prod"></select></div>
-            <div class="field" id="ln_qty_wrap" style="display:none"><label>Quantity</label><input id="ln_qty" type="number" min="1" step="1" value="1"></div>
-            <div class="field"><label>Amount / value (GMD) *</label><input id="ln_amount" type="number" min="0" step="1" placeholder="Auto-filled for products"></div>
+            <div class="ln-items" id="ln_items_wrap" style="display:none">
+              <div class="ln-it-head"><span>Product and size</span><span>Qty</span><span>Price each</span><span>Total</span><span></span></div>
+              <div id="ln_items"></div>
+              <button type="button" class="btn btn-outline btn-sm ln-it-add" id="ln_it_add">+ Add another product</button>
+              <div class="ln-it-tot"><span id="ln_it_count">—</span><b id="ln_it_total">D0</b></div>
+            </div>
+            <div class="field" id="ln_amount_wrap"><label>Amount (GMD) *</label><input id="ln_amount" type="number" min="0" step="1" placeholder="D"></div>
             <div class="field"><label>Date taken</label><input id="ln_taken" type="date"></div>
             <div class="field"><label>Date to be paid</label><input id="ln_due" type="date"></div>
             <div class="field"><label>Notes</label><input id="ln_notes" placeholder="Optional"></div>
@@ -1872,6 +1898,18 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
   </div>
 </div></div>
 
+<!-- GOODS COMING BACK — a many-product loan: how many of each came back -->
+<div class="modal" id="loanReturnModal"><div class="modal-card" style="max-width:480px">
+  <div class="modal-head"><h3 id="lrtTitle">Goods returned</h3><button class="close-x" data-close="loanReturnModal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>
+  <div class="modal-body">
+    <div class="lr-row lr-head"><span>Product</span><span>Still out</span><span>Coming back</span></div>
+    <div id="lrRows"></div>
+    <div class="ln-it-tot"><span id="lrCount">Back on the shelf: 0 items</span><b id="lrValue">D0</b></div>
+    <p id="lrAfter" style="font-size:.82rem;color:var(--muted);margin:8px 0 12px"></p>
+    <button class="btn btn-primary btn-block" id="lrSave" type="button">Save return</button>
+  </div>
+</div></div>
+
 <!-- EDIT A LOAN — lend more, take some off, fix details, see what changed, or delete a mistake -->
 <div class="modal" id="loanEditModal"><div class="modal-card" style="max-width:480px">
   <div class="modal-head"><h3 id="leTitle">Edit loan</h3><button class="close-x" data-close="loanEditModal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg></button></div>
@@ -2257,7 +2295,8 @@ function renderLoans(){
   });
   $('#loanRows').innerHTML=list.map(l=>{
     const dir=l.investor_id?'<span class="tag green">investor</span>':l.direction==='given'?'<span class="tag gold">owes us</span>':'<span class="tag purple">we owe</span>';
-    const what=l.kind==='product'?`${esc(l.product_name)} ×${l.qty}`:'Cash';
+    const what=l.has_items?`<b>${l.products} product${l.products>1?'s':''}</b><div style="font-size:.74rem;color:var(--muted)">${esc(l.what)}</div>`
+      :l.kind==='product'?`${esc(l.product_name)} ×${l.qty}`:'Cash';
     const left=l.amount-l.paid_amount;
     const amt=`<b>${money(l.amount)}</b>${l.paid_amount>0&&l.status==='active'?`<div style="font-size:.74rem;color:var(--muted)">${money(left)} left</div>`:''}`;
     const due=l.date_due?`<span style="${l.overdue?'color:var(--danger);font-weight:700':''}">${l.date_due}${l.overdue?' ⚠':''}</span>`:'—';
@@ -2311,10 +2350,44 @@ function renderLoans(){
       LOAN_PAYING=null;toast('Payment recorded');await loadLoans();await loadDashboard();}catch(e){toast(e.message);}
   });
   $$('[data-loan-ret]').forEach(b=>b.onclick=async()=>{
+    const ln=LOANS.find(x=>x.id===+b.dataset.loanRet);
+    if(ln&&ln.has_items)return openLoanReturn(ln);
     try{await api('/admin/loans/'+b.dataset.loanRet+'/settle',{method:'POST',body:JSON.stringify({mode:'returned'})});
       toast('Goods returned — stock restored');await loadLoans();await loadAll();}catch(e){toast(e.message);}
   });
 }
+/* ---------- Goods of a many-product loan come back: how many of each ---------- */
+let LR=null;
+function openLoanReturn(l){
+  LR=l;
+  $('#lrtTitle').textContent='Goods returned — '+l.party_name;
+  $('#lrRows').innerHTML=(l.items||[]).map(it=>{const out=it.qty-it.returned_qty;
+    return `<div class="lr-row"><span>${esc(it.label)}<div style="font-size:.74rem;color:var(--muted)">${money(it.unit_price)} each</div></span><span>${out}</span>
+      <input type="number" min="0" max="${out}" step="1" value="${out}" data-lr="${it.id}"${out?'':' disabled'}></div>`;}).join('');
+  $$('[data-lr]').forEach(i=>i.oninput=lrAfter);
+  lrAfter();openModal('loanReturnModal');
+}
+function lrAfter(){
+  const l=LR;if(!l)return;let n=0,v=0,all=true;
+  (l.items||[]).forEach(it=>{const i=$(`[data-lr="${it.id}"]`);const out=it.qty-it.returned_qty;
+    const q=Math.max(0,Math.min(out,Math.trunc(+(i&&i.value)||0)));n+=q;v+=q*it.unit_price;if(q<out)all=false;});
+  $('#lrCount').textContent=`Back on the shelf: ${n} item${n!==1?'s':''}`;
+  $('#lrValue').textContent=(v?'−':'')+money(v);
+  const left=Math.round((l.amount-v)*100)/100;
+  $('#lrAfter').textContent=!n?'Enter how many of each came back.':all?'Everything is back — the loan closes.'
+    :`The loan drops to ${money(left)}${l.paid_amount?` (${money(l.paid_amount)} already paid)`:''}.`;
+}
+$('#lrSave').onclick=async()=>{
+  const l=LR;if(!l)return;
+  const returns=[...$$('[data-lr]')].map(i=>({item_id:+i.dataset.lr,qty:Math.trunc(+i.value||0)})).filter(r=>r.qty>0);
+  const btn=$('#lrSave');btn.disabled=true;
+  try{const r=await api('/admin/loans/'+l.id+'/settle',{method:'POST',body:JSON.stringify({mode:'returned',returns})});
+    closeModal('loanReturnModal');
+    toast(r.status==='returned'?'All goods back — loan closed':r.status==='paid'?'Goods back — loan now fully paid':'Goods back — loan now '+money(r.amount));
+    await loadLoans();await loadAll();await loadDashboard();
+  }catch(e){toast(e.message);}
+  btn.disabled=false;
+};
 /* ---------- One person, several active loans → offer to merge them ----------
    Loans belong to the same person when they share a phone number, or the same name with
    spacing and capitals ignored — and are the same way round (they owe us / we owe them). */
@@ -2340,7 +2413,7 @@ function renderLoanMerge(){
     const owe=g.reduce((s,l)=>s+(l.amount-l.paid_amount),0);
     const names=[...new Set(g.map(l=>l.party_name))].join(' / ');
     return `<div class="loan-merge"><div><b>${esc(names)}</b> has ${g.length} active loans — ${money(owe)} ${g[0].direction==='given'?'owed to the shop':'the shop owes'}
-      <small>${g.map(l=>(l.kind==='product'?esc(l.product_name)+' ×'+l.qty:'Cash')+' '+money(l.amount)).join(' · ')}</small></div>
+      <small>${g.map(l=>esc(l.what||(l.kind==='product'?l.product_name+' ×'+l.qty:'Cash'))+' '+money(l.amount)).join(' · ')}</small></div>
       <button class="btn btn-outline btn-sm" data-loan-merge="${i}">Merge into one</button></div>`;
   }).join('');
   $$('[data-loan-merge]').forEach(b=>b.onclick=async()=>{
@@ -2359,19 +2432,19 @@ function openLoanEdit(id){
   LE=l;LE_SIGN=1;
   const goods=l.kind==='product', active=l.status==='active';
   $('#leTitle').textContent='Edit loan — '+l.party_name;
-  $('#leNow').innerHTML=`${goods?esc(l.product_name)+' ×'+l.qty+' · ':''}<b>${money(l.amount)}</b>${l.paid_amount?` · paid ${money(l.paid_amount)} · <b>${money(l.amount-l.paid_amount)} left</b>`:''} · ${l.direction==='given'?'they owe us':'we owe them'}${active?'':' · settled'}`;
-  $('#leAdjWrap').style.display=active?'':'none';
+  $('#leNow').innerHTML=`${goods?esc(l.what||l.product_name+' ×'+l.qty)+' · ':''}<b>${money(l.amount)}</b>${l.paid_amount?` · paid ${money(l.paid_amount)} · <b>${money(l.amount-l.paid_amount)} left</b>`:''} · ${l.direction==='given'?'they owe us':'we owe them'}${active?'':' · settled'}`;
+  $('#leAdjWrap').style.display=active&&!l.has_items?'':'none';
   $('#leAdjLbl').textContent=goods?'More or fewer items (stock moves with it)':'Change the amount';
   $('#leAdj').value='';$('#leAdj').step=1;$('#leAdj').placeholder=goods?'Items':'D';
   $('#leNote').value='';
   $$('[data-le-sign]').forEach(b=>b.classList.toggle('on',b.dataset.leSign==='1'));
   $('#leName').value=l.party_name||'';$('#lePhone').value=l.party_phone||'';$('#leDue').value=l.date_due||'';$('#leNotes').value=l.notes||'';
-  $('#leDelInfo').innerHTML=`It will disappear from the list and the totals.${goods&&l.status!=='returned'?` ${l.qty} × ${esc(l.product_name)} ${l.direction==='given'?'go back on the shelf':'come off the shelf'}.`:''}${l.paid_amount?` <b>${money(l.paid_amount)} was recorded as paid on it.</b>`:''}`;
+  $('#leDelInfo').innerHTML=`It will disappear from the list and the totals.${goods&&l.status!=='returned'?` ${l.has_items?esc(l.what):l.qty+' × '+esc(l.product_name)} ${l.direction==='given'?'go back on the shelf':'come off the shelf'}.`:''}${l.paid_amount?` <b>${money(l.paid_amount)} was recorded as paid on it.</b>`:''}`;
   $('#leDelReason').value='';$('.le-del').open=false;
   $('#leHist').innerHTML='';leAfter();openModal('loanEditModal');
   api('/admin/loans/'+l.id+'/changes').then(d=>{
     const rows=(d.changes||[]).map(c=>{
-      const what=c.kind==='merge_in'?`merged in loan #${c.other_loan_id} (${money(c.amount_change)})`:c.kind==='merged'?`merged into loan #${c.other_loan_id}`
+      const what=c.kind==='return'?`goods back ${money(Math.abs(c.amount_change))}`:c.kind==='merge_in'?`merged in loan #${c.other_loan_id} (${money(c.amount_change)})`:c.kind==='merged'?`merged into loan #${c.other_loan_id}`
         :c.kind==='edit'?'details changed':`${c.amount_change>0?'+':'−'}${money(Math.abs(c.amount_change))}${c.qty_change?` (${c.qty_change>0?'+':''}${c.qty_change} items)`:''}`;
       return `<div>${new Date(c.created_at.replace(' ','T')+'Z').toLocaleDateString()} · ${esc(c.by_user||'')} · ${what}${c.note?' — '+esc(c.note):''}</div>`;
     });
@@ -2412,18 +2485,46 @@ $('#leDel').onclick=async()=>{
     closeModal('loanEditModal');toast('Loan deleted');await loadLoans();await loadDashboard();if(l.kind==='product')await loadAll();
   }catch(e){toast(e.message);}
 };
+/* Goods loan lines: product + size, how many, price each. Price fills from the shop price and
+   can be changed. Every line is saved together as one loan. */
+let LN_ITEMS=[];
+function lnUnits(){return posUnits(false);}
 function fillLoanProducts(){
-  const s=$('#ln_prod');if(!s)return;
-  s.innerHTML=PRODUCTS.map(p=>`<option value="${p.id}" data-price="${p.sale||p.price}" data-stock="${p.stock}">${esc(p.en.name)} — D${p.sale||p.price} (${p.stock} in stock)</option>`).join('');
+  if(!$('#ln_items'))return;
+  if(!LN_ITEMS.length)LN_ITEMS=[{key:'',qty:1,price:''}];
+  renderLnItems();
 }
-function lnAutoAmount(){
-  if($('#ln_kind').value!=='product')return;
-  const o=$('#ln_prod').selectedOptions[0];if(!o)return;
-  $('#ln_amount').value=(+o.dataset.price||0)*(+$('#ln_qty').value||1);
+function renderLnItems(){
+  const units=lnUnits();
+  const opts=sel=>'<option value="">Choose product…</option>'+units.map(u=>`<option value="${u.key}"${u.key===sel?' selected':''}>${esc(u.name)} (${u.stock} in stock)</option>`).join('');
+  $('#ln_items').innerHTML=LN_ITEMS.map((it,i)=>`<div class="ln-it">
+      <select class="p" data-lni="${i}" data-f="key">${opts(it.key)}</select>
+      <label class="q"><small>Qty</small><input type="number" min="1" step="1" inputmode="numeric" value="${it.qty}" data-lni="${i}" data-f="qty"></label>
+      <label class="pr"><small>Price each</small><input type="number" min="0" step="1" inputmode="decimal" value="${it.price}" placeholder="D" data-lni="${i}" data-f="price"></label>
+      <span class="tot" id="ln_tot_${i}"></span>
+      <button type="button" class="x" data-lnx="${i}" aria-label="Remove line" title="Remove">✕</button>
+    </div>`).join('');
+  $$('[data-lni]').forEach(el=>{
+    const ev=el.tagName==='SELECT'?'onchange':'oninput';
+    el[ev]=()=>{const it=LN_ITEMS[+el.dataset.lni];
+      if(el.dataset.f==='key'){it.key=el.value;const u=units.find(x=>x.key===el.value);it.price=u?u.price:'';el.closest('.ln-it').querySelector('.pr input').value=it.price;}
+      else it[el.dataset.f]=el.value;
+      lnTotals();};
+  });
+  $$('[data-lnx]').forEach(b=>b.onclick=()=>{LN_ITEMS.splice(+b.dataset.lnx,1);if(!LN_ITEMS.length)LN_ITEMS=[{key:'',qty:1,price:''}];renderLnItems();});
+  lnTotals();
+}
+function lnTotals(){
+  let n=0,t=0,p=0;
+  LN_ITEMS.forEach((it,i)=>{const q=Math.max(0,Math.trunc(+it.qty||0)),v=q*(+it.price||0);
+    const el=$('#ln_tot_'+i);if(el)el.textContent=it.key?money(v):'';
+    if(it.key){p++;n+=q;t+=v;}});
+  $('#ln_it_count').textContent=p?`${p} product${p>1?'s':''} · ${n} item${n!==1?'s':''}`:'No products yet';
+  $('#ln_it_total').textContent=money(t);
 }
 if($('#ln_kind')){
-  $('#ln_kind').onchange=()=>{const p=$('#ln_kind').value==='product';$('#ln_prod_wrap').style.display=p?'':'none';$('#ln_qty_wrap').style.display=p?'':'none';if(p){fillLoanProducts();lnAutoAmount();}};
-  $('#ln_prod').onchange=lnAutoAmount;$('#ln_qty').oninput=lnAutoAmount;
+  $('#ln_kind').onchange=()=>{const p=$('#ln_kind').value==='product';$('#ln_items_wrap').style.display=p?'':'none';$('#ln_amount_wrap').style.display=p?'none':'';if(p)fillLoanProducts();};
+  $('#ln_it_add').onclick=()=>{LN_ITEMS.push({key:'',qty:1,price:''});renderLnItems();const s=$$('#ln_items select');if(s.length)s[s.length-1].focus();};
   $('#loanSearch').oninput=renderLoans;$('#loanFilter').onchange=renderLoans;
   $('#loanRefresh').onclick=loadLoans;
   /* An investor owes us: pick the investor instead of typing a name, so the loan lands on
@@ -2443,10 +2544,12 @@ if($('#ln_kind')){
       await api('/admin/loans',{method:'POST',body:JSON.stringify({
         direction:$('#ln_dir').value,investor_id:$('#ln_dir').value==='investor'?+$('#ln_inv').value||0:0,
         kind:$('#ln_kind').value,party_name:$('#ln_name').value,party_phone:$('#ln_phone').value,
-        product_id:$('#ln_prod').value,qty:+$('#ln_qty').value||1,amount:+$('#ln_amount').value||0,
+        items:$('#ln_kind').value==='product'?LN_ITEMS.filter(it=>it.key).map(it=>{const [pid,vid]=it.key.split(':');return{product_id:+pid,variant_id:+vid||null,qty:+it.qty||1,unit_price:it.price};}):undefined,
+        amount:+$('#ln_amount').value||0,
         date_taken:$('#ln_taken').value,date_due:$('#ln_due').value,notes:$('#ln_notes').value})});
       ['ln_name','ln_phone','ln_amount','ln_notes','ln_due'].forEach(id=>$('#'+id).value='');
-      toast('Loan recorded');await loadLoans();if($('#ln_kind').value==='product')await loadAll();
+      const goods=$('#ln_kind').value==='product';
+      toast('Loan recorded');await loadLoans();if(goods){await loadAll();LN_ITEMS=[];fillLoanProducts();}
     }catch(e){toast(e.message);}
   };
 }
@@ -5035,7 +5138,7 @@ function loanReceiptData(l){
     ['Name',l.party_name||''],
   ];
   if(l.party_phone)rows.push(['Phone',l.party_phone]);
-  rows.push(['For',l.kind==='product'?`${l.product_name} ×${l.qty}`:'Cash loan']);
+  rows.push(['For',l.kind==='product'?(l.what||`${l.product_name} ×${l.qty}`):'Cash loan']);
   rows.push(['Date given',l.date_taken||'—']);
   if(l.date_due)rows.push(['Due date',l.date_due]);
   if(late>0)rows.push(['Days overdue',String(late),'late']);

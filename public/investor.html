@@ -358,7 +358,7 @@ function renderLedger(){
 function renderLoans(loans, owed){
   const box=$('#loanPanel');
   if(!loans.length){box.style.display='none';box.innerHTML='';return;}
-  const what=l=>l.kind==='product'?`${esc(l.product_name)} \u00d7${l.qty}`:'Cash';
+  const what=l=>esc(l.what||(l.kind==='product'?`${l.product_name} \u00d7${l.qty}`:'Cash'));
   const rows=loans.map(l=>{
     const left=Math.round((l.amount-l.paid_amount)*100)/100;
     const sub=[prettyDate(l.date_taken), 'loan '+money(l.amount)]
