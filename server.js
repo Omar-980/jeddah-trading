@@ -1658,13 +1658,19 @@ async function api(req, res, url) {
                 // The capital the investor actually handed over — their starting figure, net of
                 // any capital returned. Shown first so there is no doubt what they put in.
                 capital_deposited: Math.round(db.prepare('SELECT COALESCE(SUM(amount),0) a FROM investor_deposits WHERE investor_id=?').get(v.id).a * 100) / 100,
-                revenue, profit, paid, balance: Math.round((profit - paid) * 100) / 100 },
+                // Profit that paid off a loan is not cash in hand: shown on its own line.
+                revenue, profit, balance: Math.round((profit - paid) * 100) / 100,
+                loan_taken: r2(db.prepare('SELECT COALESCE(SUM(amount),0) a FROM investor_payouts WHERE investor_id=? AND loan_id IS NOT NULL').get(v.id).a),
+                paid: r2(paid - db.prepare('SELECT COALESCE(SUM(amount),0) a FROM investor_payouts WHERE investor_id=? AND loan_id IS NOT NULL').get(v.id).a) },
       investments: investments.map(i => ({ id: i.id, product_name: i.product_name, batch_no: i.batch_no,
         round_no: i.round_no, rounds_total: i.rounds_total,
         qty_funded: i.qty_funded, qty_sold: i.qty_sold, qty_remaining: i.qty_remaining,
         amount: i.amount, cost_per_unit: i.cost_per_unit, investor_pct: i.investor_pct,
         revenue: i.revenue, investor_profit: i.investor_profit, status: i.status, invested_at: i.invested_at })),
-      series, ledger: queries.investorLedger(v.id) });
+      series, ledger: queries.investorLedger(v.id),
+      // What the investor owes the shop: cash or goods they took, and what is still to pay.
+      loans: queries.investorLoans(v.id),
+      owed: r2(queries.investorLoans(v.id).filter(l => l.status === 'active').reduce((s, l) => s + (l.amount - l.paid_amount), 0)) });
   }
 
   // Investor enquiries ride the built-in chat system → they appear in the staff Chat inbox.
@@ -2749,6 +2755,11 @@ async function api(req, res, url) {
     if (r[1] === 'loans' && !r[2] && method === 'GET') {
       if (!hasPerm(me, 'expenses')) return send(res, 403, { error: 'No permission' });
       const loans = queries.allLoans();
+      const bal = {};
+      for (const l of loans) if (l.investor_id) {
+        if (bal[l.investor_id] === undefined) bal[l.investor_id] = queries.investorProfitBalance(l.investor_id);
+        l.investor_balance = bal[l.investor_id];
+      }
       const owedToUs = loans.filter(l => l.direction === 'given' && l.status === 'active').reduce((s, l) => s + (l.amount - l.paid_amount), 0);
       const weOwe = loans.filter(l => l.direction === 'taken' && l.status === 'active').reduce((s, l) => s + (l.amount - l.paid_amount), 0);
       const overdue = loans.filter(l => l.overdue).length;
@@ -2759,6 +2770,14 @@ async function api(req, res, url) {
       const b = await readBody(req);
       const direction = b.direction === 'taken' ? 'taken' : 'given';
       const kind = b.kind === 'product' ? 'product' : 'cash';
+      // An investor owes us: the loan is tied to their account so it can come off their profit
+      // and they see it in their portal. Name and phone come from the investor record.
+      let investor = null;
+      if (b.direction === 'investor' || b.investor_id) {
+        investor = queries.investorById(Number(b.investor_id));
+        if (!investor) return send(res, 400, { error: 'Choose the investor' });
+        b.party_name = investor.name; b.party_phone = investor.phone;
+      }
       const name = String(b.party_name || '').trim().slice(0, 80);
       if (!name) return send(res, 400, { error: 'Enter the person or company name' });
       const dateTaken = /^\d{4}-\d{2}-\d{2}$/.test(b.date_taken || '') ? b.date_taken : new Date().toISOString().slice(0, 10);
@@ -2768,7 +2787,7 @@ async function api(req, res, url) {
         const p = queries.productById(Number(b.product_id));
         if (!p) return send(res, 400, { error: 'Choose a product' });
         qty = Math.max(1, Math.trunc(Number(b.qty) || 1));
-        if (direction === 'given' && qty > p.stock) return send(res, 400, { error: 'Only ' + p.stock + ' in stock' });
+        if ((investor || direction === 'given') && qty > p.stock) return send(res, 400, { error: 'Only ' + p.stock + ' in stock' });
         productId = p.id; productName = p.en.name;
         if (!amount) amount = (p.sale || p.price) * qty;
         // goods leave the shelf when we lend them out; borrowed goods join our stock
@@ -2777,11 +2796,12 @@ async function api(req, res, url) {
         logMove(p.id, delta, 'loan', 'LOAN ' + (direction === 'given' ? 'to ' : 'from ') + name, me.username);
       }
       if (amount <= 0) return send(res, 400, { error: 'Enter the loan amount' });
-      const info = db.prepare(`INSERT INTO loans(direction,party_name,party_phone,kind,product_id,product_name,qty,amount,date_taken,date_due,notes,by_user)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(direction, name, String(b.party_phone || '').replace(/[^0-9+ ]/g, '').slice(0, 30), kind,
-             productId, productName, qty, amount, dateTaken, dateDue, String(b.notes || '').slice(0, 500), me.username);
-      logAct(me.username, 'loan_create', `${direction} ${kind} D${amount} — ${name}`);
+      const info = db.prepare(`INSERT INTO loans(direction,party_name,party_phone,kind,product_id,product_name,qty,amount,date_taken,date_due,notes,by_user,investor_id)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(investor ? 'given' : direction, name, String(b.party_phone || '').replace(/[^0-9+ ]/g, '').slice(0, 30), kind,
+             productId, productName, qty, amount, dateTaken, dateDue, String(b.notes || '').slice(0, 500), me.username,
+             investor ? investor.id : null);
+      logAct(me.username, 'loan_create', `${investor ? 'investor' : direction} ${kind} D${amount} — ${name}`);
       return send(res, 201, { ok: true, id: info.lastInsertRowid });
     }
     if (r[1] === 'loans' && r[2] && r[3] === 'settle' && method === 'POST') {
@@ -2790,6 +2810,29 @@ async function api(req, res, url) {
       if (!l) return send(res, 404, { error: 'not found' });
       if (l.status !== 'active') return send(res, 400, { error: 'This loan is already settled' });
       const b = await readBody(req);
+      /* Investor loan paid out of their profit: a payout row tied to the loan, so the profit
+         balance drops by exactly what the loan goes down by, and the investor's statement says so. */
+      if (b.mode === 'profit') {
+        if (!hasPerm(me, 'profit')) return send(res, 403, { error: 'No permission' });
+        if (!l.investor_id) return send(res, 400, { error: 'This loan is not an investor loan' });
+        const v = queries.investorById(l.investor_id);
+        if (!v) return send(res, 400, { error: 'Investor not found' });
+        const left = r2(l.amount - l.paid_amount);
+        const balance = queries.investorProfitBalance(v.id);
+        const take = r2(Number(b.amount) || Math.min(left, balance));
+        if (take <= 0) return send(res, 400, { error: balance <= 0 ? `${v.name} has no profit to take from yet` : 'Enter the amount' });
+        if (take > left + 0.001) return send(res, 400, { error: `Only D${left} is left on this loan` });
+        if (take > balance + 0.001) return send(res, 400, { error: `${v.name} only has D${balance} profit to take from` });
+        const today = new Date().toISOString().slice(0, 10);
+        db.prepare('INSERT INTO investor_payouts(investor_id,investment_id,amount,method,reference,notes,paid_at,by_user,loan_id) VALUES(?,?,?,?,?,?,?,?,?)')
+          .run(v.id, null, take, 'loan', 'Loan #' + l.id, String(b.note || '').slice(0, 300), today, me.username, l.id);
+        const newPaid = r2(Math.min(l.amount, l.paid_amount + take));
+        const done = newPaid >= l.amount - 0.001;
+        db.prepare("UPDATE loans SET paid_amount=?, status=?, settle_mode=CASE WHEN ? THEN 'profit' ELSE settle_mode END WHERE id=?")
+          .run(newPaid, done ? 'paid' : 'active', done ? 1 : 0, l.id);
+        logAct(me.username, 'loan_from_profit', `D${take} from ${v.name}'s profit — loan #${l.id}` + (done ? ' (settled)' : ''));
+        return send(res, 200, { ok: true, paid_amount: newPaid, status: done ? 'paid' : 'active', profit_balance: r2(balance - take) });
+      }
       if (l.kind === 'cash' || b.mode === 'cash') {
         // cash repayment — supports partial payments
         const pay = Number(b.amount) || (l.amount - l.paid_amount);
@@ -2803,6 +2846,8 @@ async function api(req, res, url) {
       }
       // product loan settled by returning the goods — stock moves back
       if (b.mode === 'returned' && l.product_id) {
+        if (l.investor_id && db.prepare('SELECT COUNT(*) c FROM investor_payouts WHERE loan_id=?').get(l.id).c)
+          return send(res, 400, { error: 'Part of this loan was already taken from profit — record the rest as paid instead' });
         const delta = l.direction === 'given' ? l.qty : -l.qty;   // returned to us / we give back
         db.prepare('UPDATE products SET stock = MAX(0, stock + ?) WHERE id=?').run(delta, l.product_id);
         logMove(l.product_id, delta, 'loan_return', 'LOAN RETURN — ' + l.party_name, me.username);
@@ -2824,6 +2869,7 @@ async function api(req, res, url) {
       if (list.length < 2 || list.length !== ids.length) return send(res, 400, { error: 'Choose two or more loans to merge' });
       if (list.some(l => l.status !== 'active')) return send(res, 400, { error: 'Only active loans can be merged' });
       if (new Set(list.map(l => l.direction)).size > 1) return send(res, 400, { error: "Loans they owe us and loans we owe can't be merged together" });
+      if (new Set(list.map(l => l.investor_id || 0)).size > 1) return send(res, 400, { error: "An investor's loans can only be merged with their own" });
       const [target, ...rest] = list;
       const amount = r2(list.reduce((s, l) => s + Number(l.amount), 0));
       const paid = r2(list.reduce((s, l) => s + Number(l.paid_amount), 0));
@@ -2839,6 +2885,7 @@ async function api(req, res, url) {
       const ch = db.prepare('INSERT INTO loan_changes(loan_id,kind,amount_change,other_loan_id,note,by_user) VALUES(?,?,?,?,?,?)');
       for (const l of rest) {
         db.prepare("UPDATE loans SET status='merged', notes=? WHERE id=?").run(`Merged into loan #${target.id}` + (l.notes ? ' · ' + l.notes : ''), l.id);
+        db.prepare('UPDATE investor_payouts SET loan_id=? WHERE loan_id=?').run(target.id, l.id);
         ch.run(target.id, 'merge_in', Number(l.amount), l.id, note, me.username);
         ch.run(l.id, 'merged', 0, target.id, note, me.username);
       }
@@ -2917,6 +2964,12 @@ async function api(req, res, url) {
         logMove(l.product_id, delta, 'loan_return', 'LOAN deleted — ' + l.party_name, me.username);
       }
       db.prepare("UPDATE loans SET status='deleted' WHERE id=?").run(l.id);
+      // The loan never happened, so profit taken to pay it goes back to the investor's balance.
+      const back = db.prepare('SELECT COALESCE(SUM(amount),0) a FROM investor_payouts WHERE loan_id=?').get(l.id).a;
+      if (back) {
+        db.prepare('DELETE FROM investor_payouts WHERE loan_id=?').run(l.id);
+        logAct(me.username, 'loan_profit_back', `D${back} back to ${l.party_name}'s profit — loan #${l.id} deleted`);
+      }
       db.prepare("INSERT INTO loan_changes(loan_id,kind,amount_change,note,by_user) VALUES(?,'delete',?,?,?)").run(l.id, -Number(l.amount), reason, me.username);
       logAct(me.username, 'loan_delete', `${l.party_name} — D${l.amount}${l.paid_amount ? ' (D' + l.paid_amount + ' paid)' : ''}${reason ? ' — ' + reason : ''}`);
       return send(res, 200, { ok: true });
