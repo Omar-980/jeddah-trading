@@ -558,6 +558,11 @@ if (!columnExists('product_variants', 'pack_g')) db.exec('ALTER TABLE product_va
 if (!columnExists('stock_moves', 'grams'))       db.exec('ALTER TABLE stock_moves ADD COLUMN grams INTEGER DEFAULT 0');
 if (!columnExists('stock_moves', 'grams_after')) db.exec('ALTER TABLE stock_moves ADD COLUMN grams_after INTEGER');
 if (!columnExists('investor_sales', 'grams'))    db.exec('ALTER TABLE investor_sales ADD COLUMN grams REAL DEFAULT 0');
+/* Investor loans: cash or goods an investor takes from the shop. The loan row says which investor
+   owes it; paying it back out of their profit is a payout row pointing at the loan, so their
+   profit balance and their statement both show it. */
+if (!columnExists('loans', 'investor_id'))           db.exec('ALTER TABLE loans ADD COLUMN investor_id INTEGER');
+if (!columnExists('investor_payouts', 'loan_id'))    db.exec('ALTER TABLE investor_payouts ADD COLUMN loan_id INTEGER');
 // An order remembers which market and which money it was taken in, so a pound order is never
 // added to a dalasi total by accident.
 if (!columnExists('orders', 'market'))        db.exec("ALTER TABLE orders ADD COLUMN market TEXT DEFAULT 'gm'");
@@ -1675,8 +1680,11 @@ const queries = {
         LEFT JOIN product_variants sv ON sv.id=s.variant_id
         WHERE s.investor_id=?
       UNION ALL
-      SELECT 'payout', po.paid_at, -po.amount, COALESCE(po.notes,''),
-        'Payout — '||po.method||CASE WHEN po.reference!='' THEN ' ('||po.reference||')' ELSE '' END, po.id
+      SELECT CASE WHEN po.loan_id IS NOT NULL THEN 'loan_paid' ELSE 'payout' END, po.paid_at, -po.amount, COALESCE(po.notes,''),
+        CASE WHEN po.loan_id IS NOT NULL
+          THEN 'Loan paid from your profit — '||COALESCE((SELECT CASE WHEN ln.kind='product' THEN ln.product_name||' ×'||ln.qty ELSE 'cash loan' END
+                 FROM loans ln WHERE ln.id=po.loan_id),'loan')
+          ELSE 'Payout — '||po.method||CASE WHEN po.reference!='' THEN ' ('||po.reference||')' ELSE '' END END, po.id
         FROM investor_payouts po WHERE po.investor_id=?
       UNION ALL
       /* Capital paid in, and capital handed back. The investor sees a running figure for this
@@ -1692,6 +1700,15 @@ const queries = {
   allLoans: () => db.prepare('SELECT * FROM loans WHERE status NOT IN (\'merged\',\'deleted\') ORDER BY (status=\'active\') DESC, date_due ASC, id DESC').all()
     .map(l => ({ ...l, overdue: l.status === 'active' && l.date_due && l.date_due < new Date().toISOString().slice(0, 10) })),
   loanById: (id) => db.prepare('SELECT * FROM loans WHERE id=?').get(id),
+  // Profit an investor has earned and not yet been paid (paid includes loan deductions).
+  investorProfitBalance: (investorId) => {
+    const earned = db.prepare('SELECT COALESCE(SUM(investor_profit),0) p FROM investor_sales WHERE investor_id=?').get(investorId).p;
+    const paid = db.prepare('SELECT COALESCE(SUM(amount),0) a FROM investor_payouts WHERE investor_id=?').get(investorId).a;
+    return Math.round((earned - paid) * 100) / 100;
+  },
+  // What an investor sees of their loans: everything except merged/deleted records.
+  investorLoans: (investorId) => db.prepare(`SELECT id,kind,product_name,qty,amount,paid_amount,date_taken,date_due,status,settle_mode,notes
+      FROM loans WHERE investor_id=? AND status NOT IN ('merged','deleted') ORDER BY (status='active') DESC, date_taken DESC, id DESC`).all(investorId),
   loansDue: (days = 3) => db.prepare(`SELECT * FROM loans WHERE status='active' AND date_due IS NOT NULL AND date_due!=''
     AND date(date_due) <= date('now', '+' || ? || ' days') ORDER BY date_due ASC`).all(days),
   // Coupons

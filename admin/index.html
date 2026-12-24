@@ -1139,10 +1139,12 @@ select.status-sel{padding:7px 10px;border:1.5px solid var(--border);border-radiu
             <div class="field"><label>Who owes whom?</label><select id="ln_dir">
               <option value="given">They owe us — customer / friend takes from the store</option>
               <option value="taken">We owe them — the store borrows (supplier / lender)</option>
+              <option value="investor">An investor owes us — can be taken from their profit</option>
             </select></div>
+            <div class="field" id="ln_inv_wrap" style="display:none"><label>Investor *</label><select id="ln_inv"></select></div>
             <div class="field"><label>Type</label><select id="ln_kind"><option value="cash">Cash</option><option value="product">Products (moves stock)</option></select></div>
-            <div class="field"><label>Name *</label><input id="ln_name" placeholder="Person or company"></div>
-            <div class="field"><label>Phone</label><input id="ln_phone" dir="ltr" placeholder="+220 …"></div>
+            <div class="field" id="ln_name_wrap"><label>Name *</label><input id="ln_name" placeholder="Person or company"></div>
+            <div class="field" id="ln_phone_wrap"><label>Phone</label><input id="ln_phone" dir="ltr" placeholder="+220 …"></div>
             <div class="field" id="ln_prod_wrap" style="display:none"><label>Product</label><select id="ln_prod"></select></div>
             <div class="field" id="ln_qty_wrap" style="display:none"><label>Quantity</label><input id="ln_qty" type="number" min="1" step="1" value="1"></div>
             <div class="field"><label>Amount / value (GMD) *</label><input id="ln_amount" type="number" min="0" step="1" placeholder="Auto-filled for products"></div>
@@ -2232,7 +2234,7 @@ if($('#iv_add')){
 }
 
 /* ================= LOANS ================= */
-let LOANS=[],LOAN_TOTALS={},LOAN_PAYING=null;
+let LOANS=[],LOAN_TOTALS={},LOAN_PAYING=null,LOAN_TAKING=null;
 async function loadLoans(){
   if(!can('expenses')||!$('#loanRows'))return;
   try{
@@ -2254,7 +2256,7 @@ function renderLoans(){
     return true;
   });
   $('#loanRows').innerHTML=list.map(l=>{
-    const dir=l.direction==='given'?'<span class="tag gold">owes us</span>':'<span class="tag purple">we owe</span>';
+    const dir=l.investor_id?'<span class="tag green">investor</span>':l.direction==='given'?'<span class="tag gold">owes us</span>':'<span class="tag purple">we owe</span>';
     const what=l.kind==='product'?`${esc(l.product_name)} ×${l.qty}`:'Cash';
     const left=l.amount-l.paid_amount;
     const amt=`<b>${money(l.amount)}</b>${l.paid_amount>0&&l.status==='active'?`<div style="font-size:.74rem;color:var(--muted)">${money(left)} left</div>`:''}`;
@@ -2263,15 +2265,23 @@ function renderLoans(){
       :l.status==='returned'?'<span class="tag blue">Returned</span>':'<span class="tag green">Paid</span>';
     let act='';
     if(l.status==='active'){
-      if(LOAN_PAYING===l.id){
+      if(LOAN_TAKING===l.id){
+        const sug=Math.max(0,Math.min(left,l.investor_balance||0));
+        act=`<span style="font-size:.76rem;color:var(--muted)">Profit ${money(l.investor_balance||0)}</span>
+             <input type="number" id="lt_amt" style="width:90px;padding:6px 8px;border:1.5px solid var(--border);border-radius:8px" value="${sug}">
+             <button class="btn btn-primary btn-sm" data-loan-takeok="${l.id}" title="Take this from their profit">✓</button>
+             <button class="btn btn-outline btn-sm" data-loan-payx="1">✕</button>`;
+      }else if(LOAN_PAYING===l.id){
         act=`<input type="number" id="lp_amt" placeholder="${left}" style="width:90px;padding:6px 8px;border:1.5px solid var(--border);border-radius:8px" value="${left}">
              <button class="btn btn-primary btn-sm" data-loan-payok="${l.id}">✓</button>
              <button class="btn btn-outline btn-sm" data-loan-payx="1">✕</button>`;
       }else if(l.kind==='cash'){
         act=`<button class="btn btn-outline btn-sm" data-loan-pay="${l.id}">💵 Record payment</button>`;
+        if(l.investor_id)act=`<button class="btn btn-gold btn-sm" data-loan-take="${l.id}" title="Pay this loan from the investor's profit">📉 Take from profit</button>`+act;
       }else{
         act=`<button class="btn btn-outline btn-sm" data-loan-ret="${l.id}" title="Goods come back — stock is restored">↩ Returned</button>
              <button class="btn btn-outline btn-sm" data-loan-pay="${l.id}" title="Paid in cash — goods stay out">💵 Paid</button>`;
+        if(l.investor_id)act=`<button class="btn btn-gold btn-sm" data-loan-take="${l.id}" title="Pay this loan from the investor's profit">📉 Take from profit</button>`+(l.paid_amount>0?`<button class="btn btn-outline btn-sm" data-loan-pay="${l.id}">💵 Paid</button>`:act);
       }
     }else if(l.settle_mode){act=`<span style="font-size:.76rem;color:var(--muted)">settled: ${l.settle_mode}</span>`;}
     return `<tr>
@@ -2284,8 +2294,14 @@ function renderLoans(){
       <td><div class="row-actions">${act}${l.direction==='given'?`<button class="btn btn-outline btn-sm" data-loan-rc="${l.id}" title="Statement, payment reminder or receipt to send on WhatsApp">🧾 Receipt</button>`:''}<button class="btn btn-outline btn-sm" data-loan-edit="${l.id}" title="Lend more, take some off, fix details or delete">✏️ Edit</button></div></td>
     </tr>`;
   }).join('')||`<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:26px">No loans recorded.</td></tr>`;
-  $$('[data-loan-pay]').forEach(b=>b.onclick=()=>{LOAN_PAYING=+b.dataset.loanPay;renderLoans();const i=$('#lp_amt');if(i)i.focus();});
-  $$('[data-loan-payx]').forEach(b=>b.onclick=()=>{LOAN_PAYING=null;renderLoans();});
+  $$('[data-loan-pay]').forEach(b=>b.onclick=()=>{LOAN_PAYING=+b.dataset.loanPay;LOAN_TAKING=null;renderLoans();const i=$('#lp_amt');if(i)i.focus();});
+  $$('[data-loan-take]').forEach(b=>b.onclick=()=>{LOAN_TAKING=+b.dataset.loanTake;LOAN_PAYING=null;renderLoans();const i=$('#lt_amt');if(i)i.focus();});
+  $$('[data-loan-payx]').forEach(b=>b.onclick=()=>{LOAN_PAYING=null;LOAN_TAKING=null;renderLoans();});
+  $$('[data-loan-takeok]').forEach(b=>b.onclick=async()=>{
+    const amt=+($('#lt_amt').value||0);
+    try{const d=await api('/admin/loans/'+b.dataset.loanTakeok+'/settle',{method:'POST',body:JSON.stringify({mode:'profit',amount:amt})});
+      LOAN_TAKING=null;toast(`${money(amt)} taken from profit — ${money(d.profit_balance)} profit left`);await loadLoans();}catch(e){toast(e.message);}
+  });
   $$('[data-loan-rc]').forEach(b=>b.onclick=()=>showLoanReceipt(+b.dataset.loanRc));
   $$('[data-loan-edit]').forEach(b=>b.onclick=()=>openLoanEdit(+b.dataset.loanEdit));
   renderLoanMerge();
@@ -2306,7 +2322,9 @@ function loanGroups(){
   const act=LOANS.filter(l=>l.status==='active');
   const parent=act.map((_,i)=>i), find=i=>parent[i]===i?i:(parent[i]=find(parent[i]));
   const byKey={};
+  const keys0=(i,k)=>{if(byKey[k]!=null)parent[find(i)]=find(byKey[k]);else byKey[k]=i;};
   act.forEach((l,i)=>{
+    if(l.investor_id){keys0(i,'inv|'+l.investor_id);return;}
     const keys=[l.direction+'|n|'+String(l.party_name||'').toLowerCase().replace(/\s+/g,' ').trim()];
     const ph=String(l.party_phone||'').replace(/\D/g,'').slice(-7);
     if(ph.length>=7)keys.push(l.direction+'|p|'+ph);
@@ -2408,10 +2426,23 @@ if($('#ln_kind')){
   $('#ln_prod').onchange=lnAutoAmount;$('#ln_qty').oninput=lnAutoAmount;
   $('#loanSearch').oninput=renderLoans;$('#loanFilter').onchange=renderLoans;
   $('#loanRefresh').onclick=loadLoans;
+  /* An investor owes us: pick the investor instead of typing a name, so the loan lands on
+     their account and can be taken from their profit. */
+  $('#ln_dir').onchange=async()=>{
+    const inv=$('#ln_dir').value==='investor';
+    $('#ln_inv_wrap').style.display=inv?'':'none';
+    $('#ln_name_wrap').style.display=inv?'none':'';$('#ln_phone_wrap').style.display=inv?'none':'';
+    if(inv&&!$('#ln_inv').options.length){
+      try{if(!INVESTORS.length)INVESTORS=(await api('/admin/investors')).investors||[];}catch(e){toast(e.message);}
+      $('#ln_inv').innerHTML='<option value="">Choose the investor…</option>'+INVESTORS.filter(v=>v.status==='active')
+        .map(v=>`<option value="${v.id}">${esc(v.name)} · ${esc(v.phone)}</option>`).join('');
+    }
+  };
   $('#ln_add').onclick=async()=>{
     try{
       await api('/admin/loans',{method:'POST',body:JSON.stringify({
-        direction:$('#ln_dir').value,kind:$('#ln_kind').value,party_name:$('#ln_name').value,party_phone:$('#ln_phone').value,
+        direction:$('#ln_dir').value,investor_id:$('#ln_dir').value==='investor'?+$('#ln_inv').value||0:0,
+        kind:$('#ln_kind').value,party_name:$('#ln_name').value,party_phone:$('#ln_phone').value,
         product_id:$('#ln_prod').value,qty:+$('#ln_qty').value||1,amount:+$('#ln_amount').value||0,
         date_taken:$('#ln_taken').value,date_due:$('#ln_due').value,notes:$('#ln_notes').value})});
       ['ln_name','ln_phone','ln_amount','ln_notes','ln_due'].forEach(id=>$('#'+id).value='');

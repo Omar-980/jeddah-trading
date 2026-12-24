@@ -71,6 +71,15 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--cream);color:v
 .kv div{font-size:.8rem;color:var(--muted)}
 .kv b{display:block;font-size:.98rem;color:var(--ink);margin-top:2px}
 .empty{color:var(--muted);font-size:.9rem;padding:6px 0}
+/* What the investor owes the shop: cash or goods they took on credit. */
+.owe-panel{background:#fff6f4;border-color:#f1c9c2}
+.owe-panel h3{color:#8f2f1f}
+.owe-big{font-family:Georgia,serif;font-size:2rem;font-weight:700;color:#b4472e;line-height:1.1}
+.owe-row{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #f1d8d2;font-size:.88rem}
+.owe-row:last-child{border-bottom:0}
+.owe-row small{display:block;color:var(--muted);font-size:.75rem;margin-top:2px}
+.owe-row .r{text-align:end;white-space:nowrap;font-weight:700;color:#b4472e}
+.owe-row .r.ok{color:#1c7d4a}
 /* Opened in full, the statement scrolls inside itself rather than pushing the rest of the page
    down a screen and a half. */
 #ledger.scrollbox{max-height:430px;overflow-y:auto;padding-inline-end:4px;
@@ -134,6 +143,7 @@ canvas{width:100%;height:180px}
   </div>
   <div class="wrap">
     <div class="hero" id="hero"></div>
+    <div class="panel owe-panel" id="loanPanel" style="display:none"></div>
     <div class="panel" id="figuresPanel">
       <div class="sect">Your capital</div>
       <div class="grid" id="statsCapital" style="margin-bottom:0"></div>
@@ -260,6 +270,7 @@ const LED_LOOK={
   sale_profit:    {ic:'\ud83d\udcc8', bg:'rgba(28,125,74,.13)',  amt:'pos'},
   reversal:       {ic:'\u21a9\ufe0f', bg:'rgba(180,71,46,.12)',  amt:'neg'},
   payout:         {ic:'\ud83d\udcb0', bg:'rgba(28,125,74,.13)',  amt:'neg'},
+  loan_paid:      {ic:'\ud83e\uddfe', bg:'rgba(180,71,46,.12)',  amt:'neg'},
 };
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 function prettyDate(at){
@@ -280,6 +291,7 @@ const prettyAmounts=str=>String(str).replace(/D(\d+(?:\.\d+)?)/g,(m,n)=>money(Nu
 const LED_CATS=[
   ['profit',     ['sale_profit','reversal'],    'Profit'],
   ['payout',     ['payout'],                    'Paid to you'],
+  ['loan',       ['loan_paid'],                 'Loans'],
   ['capital',    ['deposit','capital_return'],  'Capital'],
   ['investment', ['investment'],                'Stock funded'],
 ];
@@ -342,6 +354,25 @@ function renderLedger(){
     if(!LED_OPEN)document.querySelector('#ledger').scrollIntoView({behavior:'smooth',block:'nearest'});
   };
 }
+/* Loans the investor took from the shop. Shown only when they have one. */
+function renderLoans(loans, owed){
+  const box=$('#loanPanel');
+  if(!loans.length){box.style.display='none';box.innerHTML='';return;}
+  const what=l=>l.kind==='product'?`${esc(l.product_name)} \u00d7${l.qty}`:'Cash';
+  const rows=loans.map(l=>{
+    const left=Math.round((l.amount-l.paid_amount)*100)/100;
+    const sub=[prettyDate(l.date_taken), 'loan '+money(l.amount)]
+      .concat(l.paid_amount>0&&left>0?['paid '+money(l.paid_amount)]:[]).join(' \u00b7 ');
+    const r=l.status==='active'?`<span class="r">${money(left)}</span>`
+      :`<span class="r ok">${l.status==='returned'?'Returned':'Paid'} \u2713</span>`;
+    return `<div class="owe-row"><div>${what(l)}${l.notes?' \u2014 '+esc(l.notes):''}<small>${sub}</small></div>${r}</div>`;
+  }).join('');
+  box.innerHTML=`<h3>\ud83e\uddfe You owe Jeddah Trading</h3>
+    <div class="owe-big">${money(owed)}</div>
+    <p class="note" style="margin:6px 0 10px">${owed>0?'Cash or goods you took from the shop. It is paid back from your profit when the shop takes it off, or you can pay it in cash.':'All your loans are paid. Thank you.'}</p>
+    ${rows}`;
+  box.style.display='';
+}
 async function enter(){
   const r=await fetch('/api/investor/dashboard',{headers:{'X-Investor-Token':TOKEN}});
   if(!r.ok){TOKEN='';sessionStorage.removeItem('jt_inv');return;}
@@ -374,8 +405,10 @@ async function enter(){
   $('#statsReturns').innerHTML = [
     ['Your profit earned', money(t.profit), 'gold', 'Your share of the profit on everything that has sold'],
     ['Paid to you', money(t.paid), '', 'Profit already paid out to you'],
+    ...(t.loan_taken>0?[['Taken for your loans', money(t.loan_taken), '', 'Profit used to pay back loans you took from the shop']]:[]),
     ['Sales generated', money(t.revenue), '', 'What your goods have sold for in total'],
   ].map(card).join('');
+  renderLoans(d.loans||[], d.owed||0);
   INVESTMENTS=d.investments||[];
   renderInvestments();
   // the minute-by-minute refresh comes back through here, so whatever the investor has
