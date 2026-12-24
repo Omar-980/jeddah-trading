@@ -563,6 +563,22 @@ if (!columnExists('investor_sales', 'grams'))    db.exec('ALTER TABLE investor_s
    profit balance and their statement both show it. */
 if (!columnExists('loans', 'investor_id'))           db.exec('ALTER TABLE loans ADD COLUMN investor_id INTEGER');
 if (!columnExists('investor_payouts', 'loan_id'))    db.exec('ALTER TABLE investor_payouts ADD COLUMN loan_id INTEGER');
+/* A goods loan can hold many products and sizes, recorded together. The loan row keeps the total,
+   a summary of what was taken (product_name) and the item count (qty); each line is in loan_items.
+   has_items marks such a loan — older goods loans keep their single product_id. */
+if (!columnExists('loans', 'has_items'))             db.exec('ALTER TABLE loans ADD COLUMN has_items INTEGER NOT NULL DEFAULT 0');
+db.exec(`CREATE TABLE IF NOT EXISTS loan_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  loan_id INTEGER NOT NULL,
+  product_id INTEGER NOT NULL,
+  variant_id INTEGER,
+  label TEXT NOT NULL DEFAULT '',          -- product name with its size, as taken
+  qty INTEGER NOT NULL,
+  unit_price REAL NOT NULL,
+  returned_qty INTEGER NOT NULL DEFAULT 0, -- brought back so far
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_loan_items_loan ON loan_items(loan_id);`);
 // An order remembers which market and which money it was taken in, so a pound order is never
 // added to a dalasi total by accident.
 if (!columnExists('orders', 'market'))        db.exec("ALTER TABLE orders ADD COLUMN market TEXT DEFAULT 'gm'");
@@ -1682,7 +1698,8 @@ const queries = {
       UNION ALL
       SELECT CASE WHEN po.loan_id IS NOT NULL THEN 'loan_paid' ELSE 'payout' END, po.paid_at, -po.amount, COALESCE(po.notes,''),
         CASE WHEN po.loan_id IS NOT NULL
-          THEN 'Loan paid from your profit — '||COALESCE((SELECT CASE WHEN ln.kind='product' THEN ln.product_name||' ×'||ln.qty ELSE 'cash loan' END
+          THEN 'Loan paid from your profit — '||COALESCE((SELECT CASE WHEN ln.kind='product' THEN
+                   CASE WHEN ln.has_items=1 THEN ln.product_name ELSE ln.product_name||' ×'||ln.qty END ELSE 'cash loan' END
                  FROM loans ln WHERE ln.id=po.loan_id),'loan')
           ELSE 'Payout — '||po.method||CASE WHEN po.reference!='' THEN ' ('||po.reference||')' ELSE '' END END, po.id
         FROM investor_payouts po WHERE po.investor_id=?
@@ -1707,8 +1724,20 @@ const queries = {
     return Math.round((earned - paid) * 100) / 100;
   },
   // What an investor sees of their loans: everything except merged/deleted records.
-  investorLoans: (investorId) => db.prepare(`SELECT id,kind,product_name,qty,amount,paid_amount,date_taken,date_due,status,settle_mode,notes
-      FROM loans WHERE investor_id=? AND status NOT IN ('merged','deleted') ORDER BY (status='active') DESC, date_taken DESC, id DESC`).all(investorId),
+  investorLoans: (investorId) => db.prepare(`SELECT id,kind,product_name,qty,amount,paid_amount,date_taken,date_due,status,settle_mode,notes,has_items
+      FROM loans WHERE investor_id=? AND status NOT IN ('merged','deleted') ORDER BY (status='active') DESC, date_taken DESC, id DESC`).all(investorId)
+      .map(l => queries.loanWithItems(l)),
+  loanItems: (loanId) => db.prepare('SELECT * FROM loan_items WHERE loan_id=? ORDER BY id').all(loanId),
+  /* Adds `items` (for a many-product loan) and `what`: one line saying what was taken, counting only
+     what has not come back yet ("Black Seeds 1kg ×3 · Honey 500g ×2", or "Cash"). */
+  loanWithItems: (l) => {
+    if (l.kind !== 'product') return { ...l, what: 'Cash' };
+    if (!l.has_items) return { ...l, what: `${l.product_name} ×${l.qty}` };
+    const items = queries.loanItems(l.id);
+    const out = items.filter(i => i.qty - i.returned_qty > 0);
+    const what = (out.length ? out : items).map(i => `${i.label} ×${out.length ? i.qty - i.returned_qty : i.qty}`).join(' · ');
+    return { ...l, items, what, products: items.length };
+  },
   loansDue: (days = 3) => db.prepare(`SELECT * FROM loans WHERE status='active' AND date_due IS NOT NULL AND date_due!=''
     AND date(date_due) <= date('now', '+' || ? || ' days') ORDER BY date_due ASC`).all(days),
   // Coupons

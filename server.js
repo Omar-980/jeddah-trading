@@ -2754,7 +2754,7 @@ async function api(req, res, url) {
     // ---- LOANS: credit given to customers/friends + credit the store takes (suppliers/lenders) ----
     if (r[1] === 'loans' && !r[2] && method === 'GET') {
       if (!hasPerm(me, 'expenses')) return send(res, 403, { error: 'No permission' });
-      const loans = queries.allLoans();
+      const loans = queries.allLoans().map(l => queries.loanWithItems(l));
       const bal = {};
       for (const l of loans) if (l.investor_id) {
         if (bal[l.investor_id] === undefined) bal[l.investor_id] = queries.investorProfitBalance(l.investor_id);
@@ -2783,7 +2783,39 @@ async function api(req, res, url) {
       const dateTaken = /^\d{4}-\d{2}-\d{2}$/.test(b.date_taken || '') ? b.date_taken : new Date().toISOString().slice(0, 10);
       const dateDue = /^\d{4}-\d{2}-\d{2}$/.test(b.date_due || '') ? b.date_due : null;
       let productId = null, productName = '', qty = 0, amount = Number(b.amount) || 0;
-      if (kind === 'product') {
+      /* Many products in one loan: items = [{product_id, variant_id, qty, unit_price}]. All are
+         checked before any stock moves, so a loan is either recorded whole or not at all. */
+      let lines = null;
+      if (kind === 'product' && Array.isArray(b.items)) {
+        const owes = investor || direction === 'given';
+        const want = {};
+        lines = [];
+        for (const it of b.items.slice(0, 60)) {
+          const p = queries.productById(Number(it.product_id));
+          if (!p) return send(res, 400, { error: 'Choose a product on every line' });
+          let vid = Number(it.variant_id) || null, label = p.en.name, price = p.sale || p.price;
+          if (vid) {
+            const v = variantById(vid);
+            if (!v || v.productId !== p.id) return send(res, 400, { error: 'Choose the size for ' + p.en.name });
+            label = p.en.name + ' ' + v.label_en; price = v.sale || v.price;
+          } else if (Array.isArray(p.variants) && p.variants.length) {
+            return send(res, 400, { error: 'Choose the size for ' + p.en.name });
+          }
+          const q = Math.max(1, Math.trunc(Number(it.qty) || 1));
+          const up = it.unit_price !== undefined && it.unit_price !== '' && Number(it.unit_price) >= 0 ? r2(Number(it.unit_price)) : price;
+          const k = p.id + ':' + (vid || 0);
+          want[k] = (want[k] || 0) + q;
+          if (owes && want[k] > stockOf(p.id, vid)) return send(res, 400, { error: `Only ${stockOf(p.id, vid)} × ${label} in stock` });
+          lines.push({ pid: p.id, vid, label, qty: q, price: up });
+        }
+        if (!lines.length) return send(res, 400, { error: 'Add at least one product' });
+        // Several sizes of one bulk bag share its weight: check them together.
+        const short = owes && stockShortfall(lines.map(l => ({ id: l.pid, variantId: l.vid, qty: l.qty })));
+        if (short) return send(res, 400, { error: `Not enough ${lines.find(l => l.pid === short.it.id && (l.vid || 0) === (short.it.variantId || 0)).label} in stock` });
+        amount = r2(lines.reduce((s, l) => s + l.qty * l.price, 0));
+        qty = lines.reduce((s, l) => s + l.qty, 0);
+        productName = lines.map(l => `${l.label} ×${l.qty}`).join(' · ').slice(0, 1000);
+      } else if (kind === 'product') {
         const p = queries.productById(Number(b.product_id));
         if (!p) return send(res, 400, { error: 'Choose a product' });
         qty = Math.max(1, Math.trunc(Number(b.qty) || 1));
@@ -2796,11 +2828,20 @@ async function api(req, res, url) {
         logMove(p.id, delta, 'loan', 'LOAN ' + (direction === 'given' ? 'to ' : 'from ') + name, me.username);
       }
       if (amount <= 0) return send(res, 400, { error: 'Enter the loan amount' });
-      const info = db.prepare(`INSERT INTO loans(direction,party_name,party_phone,kind,product_id,product_name,qty,amount,date_taken,date_due,notes,by_user,investor_id)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      const info = db.prepare(`INSERT INTO loans(direction,party_name,party_phone,kind,product_id,product_name,qty,amount,date_taken,date_due,notes,by_user,investor_id,has_items)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .run(investor ? 'given' : direction, name, String(b.party_phone || '').replace(/[^0-9+ ]/g, '').slice(0, 30), kind,
              productId, productName, qty, amount, dateTaken, dateDue, String(b.notes || '').slice(0, 500), me.username,
-             investor ? investor.id : null);
+             investor ? investor.id : null, lines ? 1 : 0);
+      if (lines) {
+        const sign = (investor || direction === 'given') ? -1 : 1;   // lent out leaves the shelf; borrowed joins it
+        const ins = db.prepare('INSERT INTO loan_items(loan_id,product_id,variant_id,label,qty,unit_price) VALUES(?,?,?,?,?,?)');
+        for (const l of lines) {
+          ins.run(info.lastInsertRowid, l.pid, l.vid, l.label, l.qty, l.price);
+          moveStock(l.pid, l.vid, sign * l.qty);
+          logMove(l.pid, sign * l.qty, 'loan', 'LOAN ' + (sign < 0 ? 'to ' : 'from ') + name, me.username, l.vid);
+        }
+      }
       logAct(me.username, 'loan_create', `${investor ? 'investor' : direction} ${kind} D${amount} — ${name}`);
       return send(res, 201, { ok: true, id: info.lastInsertRowid });
     }
@@ -2845,6 +2886,47 @@ async function api(req, res, url) {
         return send(res, 200, { ok: true, paid_amount: newPaid, status: done ? 'paid' : 'active' });
       }
       // product loan settled by returning the goods — stock moves back
+      /* Goods of a many-product loan coming back: returns = [{item_id, qty}], or everything still
+         out when left empty. Stock goes back per line and the loan drops by their value; when
+         nothing is left out, the loan closes as returned. */
+      if (b.mode === 'returned' && l.has_items) {
+        const items = queries.loanItems(l.id);
+        const ask = Array.isArray(b.returns) ? b.returns : null;
+        const back = [];
+        for (const it of items) {
+          const out = it.qty - it.returned_qty;
+          const r = ask ? ask.find(x => Number(x.item_id) === it.id) : null;
+          const q = ask ? Math.trunc(Number(r && r.qty) || 0) : out;
+          if (q < 0 || q > out) return send(res, 400, { error: `Only ${out} × ${it.label} still out` });
+          if (q) back.push({ it, q });
+        }
+        if (!back.length) return send(res, 400, { error: 'Enter how many came back' });
+        const allBack = items.every(it => it.qty - it.returned_qty === (back.find(x => x.it.id === it.id) || { q: 0 }).q);
+        const profitTaken = l.investor_id && db.prepare('SELECT COUNT(*) c FROM investor_payouts WHERE loan_id=?').get(l.id).c;
+        const value = r2(back.reduce((s, x) => s + x.q * x.it.unit_price, 0));
+        const newAmount = r2(l.amount - value);
+        if (allBack && profitTaken) return send(res, 400, { error: 'Part of this loan was already taken from profit — record the rest as paid instead' });
+        if (!allBack && newAmount + 0.001 < l.paid_amount)
+          return send(res, 400, { error: `They have already paid D${l.paid_amount} — the loan can't go below that` });
+        const sign = l.direction === 'given' ? 1 : -1;   // back to us / we give back
+        for (const { it, q } of back) {
+          db.prepare('UPDATE loan_items SET returned_qty = returned_qty + ? WHERE id=?').run(q, it.id);
+          moveStock(it.product_id, it.variant_id, sign * q);
+          logMove(it.product_id, sign * q, 'loan_return', 'LOAN RETURN — ' + l.party_name, me.username, it.variant_id);
+        }
+        const note = back.map(x => `${x.it.label} ×${x.q}`).join(', ');
+        db.prepare('INSERT INTO loan_changes(loan_id,kind,amount_change,qty_change,note,by_user) VALUES(?,?,?,?,?,?)')
+          .run(l.id, 'return', -value, -back.reduce((s, x) => s + x.q, 0), ('Returned: ' + note).slice(0, 300), me.username);
+        if (allBack) {
+          db.prepare("UPDATE loans SET status='returned', settle_mode='returned', paid_amount=amount WHERE id=?").run(l.id);
+        } else {
+          const done = newAmount <= l.paid_amount + 0.001;
+          db.prepare("UPDATE loans SET amount=?, status=?, settle_mode=CASE WHEN ? THEN 'cash' ELSE settle_mode END WHERE id=?")
+            .run(newAmount, done ? 'paid' : 'active', done ? 1 : 0, l.id);
+        }
+        logAct(me.username, 'loan_returned', `${note} — ${l.party_name}` + (allBack ? ' (all back)' : ''));
+        return send(res, 200, { ok: true, status: allBack ? 'returned' : (newAmount <= l.paid_amount + 0.001 ? 'paid' : 'active'), amount: allBack ? l.amount : newAmount });
+      }
       if (b.mode === 'returned' && l.product_id) {
         if (l.investor_id && db.prepare('SELECT COUNT(*) c FROM investor_payouts WHERE loan_id=?').get(l.id).c)
           return send(res, 400, { error: 'Part of this loan was already taken from profit — record the rest as paid instead' });
@@ -2875,12 +2957,12 @@ async function api(req, res, url) {
       const paid = r2(list.reduce((s, l) => s + Number(l.paid_amount), 0));
       const dateTaken = list.map(l => l.date_taken).filter(Boolean).sort()[0] || target.date_taken;
       const dateDue = list.map(l => l.date_due).filter(Boolean).sort()[0] || null;
-      const goods = list.filter(l => l.kind === 'product').map(l => `${l.product_name} ×${l.qty}`);
+      const goods = list.filter(l => l.kind === 'product').map(l => queries.loanWithItems(l).what);
       const notes = [target.notes, ...rest.map(l => l.notes), goods.length ? 'Goods: ' + goods.join(', ') : '']
         .map(s => String(s || '').trim()).filter(Boolean).filter((s, i, a) => a.indexOf(s) === i).join(' · ').slice(0, 500);
       const phone = list.map(l => l.party_phone).find(Boolean) || '';
       const note = String(b.note || '').trim().slice(0, 300);
-      db.prepare(`UPDATE loans SET kind='cash', product_id=NULL, product_name='', qty=0, amount=?, paid_amount=?, date_taken=?, date_due=?,
+      db.prepare(`UPDATE loans SET kind='cash', product_id=NULL, product_name='', qty=0, has_items=0, amount=?, paid_amount=?, date_taken=?, date_due=?,
           notes=?, party_phone=? WHERE id=?`).run(amount, paid, dateTaken, dateDue, notes, phone, target.id);
       const ch = db.prepare('INSERT INTO loan_changes(loan_id,kind,amount_change,other_loan_id,note,by_user) VALUES(?,?,?,?,?,?)');
       for (const l of rest) {
@@ -2909,6 +2991,7 @@ async function api(req, res, url) {
       const note = String(b.note || '').trim().slice(0, 300);
       const adjust = r2(Number(b.adjust) || 0), qtyAdj = Math.trunc(Number(b.qty_adjust) || 0);
       if ((adjust || qtyAdj) && l.status !== 'active') return send(res, 400, { error: 'This loan is settled — record a new loan instead' });
+      if (qtyAdj && l.has_items) return send(res, 400, { error: 'For a loan of several products, use Returned for goods that came back, or record a new loan for more' });
       let newAmount = Number(l.amount), newQty = Number(l.qty) || 0, stockDelta = 0;
       if (adjust && l.kind === 'cash') newAmount = r2(newAmount + adjust);
       if (qtyAdj && l.kind === 'product') {
@@ -2958,6 +3041,15 @@ async function api(req, res, url) {
       if (!l || ['merged', 'deleted'].includes(l.status)) return send(res, 404, { error: 'not found' });
       const b = await readBody(req);
       const reason = String(b.reason || '').trim().slice(0, 300);
+      if (l.has_items && l.status !== 'returned') {
+        const sign = l.direction === 'given' ? 1 : -1;
+        for (const it of queries.loanItems(l.id)) {
+          const q = it.qty - it.returned_qty;
+          if (q <= 0) continue;
+          moveStock(it.product_id, it.variant_id, sign * q);
+          logMove(it.product_id, sign * q, 'loan_return', 'LOAN deleted — ' + l.party_name, me.username, it.variant_id);
+        }
+      }
       if (l.kind === 'product' && l.product_id && l.status !== 'returned' && l.qty) {
         const delta = l.direction === 'given' ? l.qty : -l.qty;
         db.prepare('UPDATE products SET stock = MAX(0, stock + ?) WHERE id=?').run(delta, l.product_id);
